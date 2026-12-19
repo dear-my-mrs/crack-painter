@@ -199,7 +199,7 @@ const Plan = (() => {
         } catch (_) {
             const from = raw.indexOf('{');
             const to = raw.lastIndexOf('}');
-            if (from < 0 || to <= from) throw new Error('분석 응답에서 JSON을 찾지 못했어.');
+            if (from < 0 || to <= from) throw new Error('분석 응답에서 JSON을 찾지 못했어요.');
             return JSON.parse(raw.slice(from, to + 1));
         }
     }

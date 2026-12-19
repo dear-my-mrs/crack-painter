@@ -5,6 +5,7 @@ const Kit = (() => {
     const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
     const attr = (name, on) => (on ? ` ${name}` : '');
 
+    // 아이콘은 한 벌: 24칸 선 아이콘(굵기 1.8), 색은 글자색을 따른다. 뜻 하나에 그림 하나만 쓴다.
     const svg = (paths, extra = '') => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra}>${paths}</svg>`;
     const icon = {
         art: svg('<path d="M13 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><path d="M4.5 17.5 9 13l3.5 3.5 2-2 5 4.5"/><circle cx="9" cy="8.8" r="1.4"/><path d="M18 2.6l.85 2.05 2.05.85-2.05.85L18 8.4l-.85-2.05-2.05-.85 2.05-.85z" fill="currentColor" stroke-width="1"/>'),
@@ -26,13 +27,17 @@ const Kit = (() => {
         person: svg('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>'),
         palette: svg('<path d="M12 3a9 9 0 0 0 0 18c1.5 0 2-1 2-2s-1-1.5-1-2.5 1-1.5 2-1.5h2a4 4 0 0 0 4-4c0-4.5-4-8-9-8z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10.5" cy="7" r="1"/><circle cx="15" cy="7.5" r="1"/>'),
         sliders: svg('<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>'),
-        house: svg('<path d="M4 20V9l8-5 8 5v11"/><path d="M9 20v-6h6v6"/>'),
+        chat: svg('<path d="M5.2 5h13.6A2.2 2.2 0 0 1 21 7.2v7.4a2.2 2.2 0 0 1-2.2 2.2h-8.4L5.6 20v-3.2h-.4A2.2 2.2 0 0 1 3 14.6V7.2A2.2 2.2 0 0 1 5.2 5Z"/><path d="M8.2 10.9h7.6M8.2 13.5h4.6"/>'),
         disk: svg('<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>'),
         check: svg('<path d="m5 12 5 5 9-10"/>', 'stroke-width="2.4"'),
         chevron: svg('<path d="m9 6 6 6-6 6"/>', 'stroke-width="2.6"'),
         pin: svg('<path d="m5 12 5 5 9-10"/>', 'stroke-width="3.4"'),
         stack: svg('<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>'),
         copy: svg('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'),
+        dup: svg('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/><path d="M14.5 12v5M12 14.5h5"/>'),
+        undo: svg('<path d="M8.5 13.5 4 9l4.5-4.5"/><path d="M4 9h10a5.5 5.5 0 0 1 0 11h-3"/>'),
+        dice: svg('<rect x="4" y="4" width="16" height="16" rx="3.5"/><circle cx="8.8" cy="8.8" r="1.1" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.1" fill="currentColor" stroke="none"/><circle cx="15.2" cy="15.2" r="1.1" fill="currentColor" stroke="none"/>'),
+        text: svg('<path d="M4 6h16M4 11h9M4 16h6"/><path d="M17.5 11v9"/><path d="m14 16.5 3.5 3.5 3.5-3.5"/>'),
         paste: svg('<path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6M9 16h4"/>'),
         upload: svg('<path d="M12 15V4"/><path d="m7 9 5-5 5 5"/><path d="M5 20h14"/>')
     };
@@ -83,7 +88,8 @@ const Kit = (() => {
     const topWindow = () => [...windows.values()].pop();
     const isTyping = el => el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
 
-    const trafficLights = (zoom = true) => `<div class="traffic"><i class="t-close" data-light="close" aria-label="닫기"></i><i class="t-off"></i><i class="${zoom ? 't-zoom' : 't-off'}" data-light="${zoom ? 'zoom' : ''}" aria-label="크게"></i></div>`;
+    // 빨강 = 닫기, 노랑 = 모양만(접어 둘 곳이 없다), 초록 = 화면 가득 채우기
+    const trafficLights = () => '<div class="traffic"><i class="t-close" data-light="close" role="button" aria-label="닫기" title="닫기"></i><i class="t-min" aria-hidden="true"></i><i class="t-zoom" data-light="zoom" role="button" aria-label="크게 보기" title="크게 보기"></i></div>';
 
     /** sidebar: 창 위 제목 줄 없이 몸통이 스스로 제목 줄을 그린다(설정 창). */
     function window_({ id, cls = '', title = '', sub = '', sidebar = false, onClose }) {
@@ -287,7 +293,7 @@ const Kit = (() => {
         function update(more = {}) {
             Object.assign(opts, more);
             const kind = opts.kind || 'info';
-            const badge = kind === 'err' ? ['is-err', icon.warn] : kind === 'ok' ? ['is-ok', icon.check] : ['', icon.art];
+            const badge = kind === 'err' ? ['is-err', icon.warn] : kind === 'ok' ? ['is-ok', icon.check] : ['', icon.info];
             const acts = opts.actions || [];
             el.innerHTML = `
               <div class="notice-icon ${badge[0]}">${badge[1]}</div>
@@ -345,5 +351,5 @@ const Kit = (() => {
 
     const toggle = (name, on) => `<label class="toggle"><input type="checkbox" data-sw="${esc(name)}"${attr('checked', on)}><span></span></label>`;
 
-    return { esc, icon, mount, pageStyle, window: window_, windows, menu, closeMenu, confirmTap, ask, toast, lightbox, spinner, seg, options, toggle };
+    return { esc, icon, trafficLights, mount, pageStyle, window: window_, windows, menu, closeMenu, confirmTap, ask, toast, lightbox, spinner, seg, options, toggle };
 })();

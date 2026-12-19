@@ -81,7 +81,7 @@ const Studio = (() => {
             Object.assign(me, { state: next, request: '', dirty: true, restored: false });
         } catch (err) {
             if (s !== me) return;
-            if (err?.name !== 'AbortError') { me.error = err.message; Engine.report(err, '장면 분석 실패'); }
+            if (err?.name !== 'AbortError') { me.error = err.message; Engine.report(err, '장면을 분석하지 못했어요'); }
             if (!me.state) me.state = Plan.toState({ insertAfterParagraph: 0 }, Prefs.cast(me.roomId), Prefs.styleFor());
         } finally {
             if (s === me) { Object.assign(me, { phase: 'idle', controller: null }); draw(); }
@@ -116,7 +116,7 @@ const Studio = (() => {
         }
         if (ok && s === me) {
             if (andGenerate) generate();
-            else Kit.toast({ title: '요청대로 프롬프트를 고쳤어', kind: 'ok', body: '확인하고 [생성]을 눌러줘.' });
+            else Kit.toast({ title: '요청대로 프롬프트를 고쳤어요', kind: 'ok', body: '확인하고 「생성」을 눌러 주세요.' });
         }
     }
 
@@ -130,8 +130,8 @@ const Studio = (() => {
         const me = s;
         if (!me || busy() || !me.state) return;
         const assembled = Compose.build(me.state, me.model);
-        if (!assembled.base && !assembled.chars.length) { Engine.report(new Error('프롬프트가 비어 있어.')); return; }
-        if (Engine.running.has(me.messageKey)) { Kit.toast({ title: '이 답변은 이미 생성 중이야' }); return; }
+        if (!assembled.base && !assembled.chars.length) { Engine.report(new Error('프롬프트가 비어 있어요.')); return; }
+        if (Engine.running.has(me.messageKey)) { Kit.toast({ title: '이 답변은 이미 생성 중이에요' }); return; }
         Disk.warm();
         me.controller = Engine.begin(me.messageKey);
         Object.assign(me, { phase: 'generating', phaseText: 'NovelAI가 그리는 중', error: '' });
@@ -142,7 +142,7 @@ const Studio = (() => {
                 state: me.state, model: me.model, gen: { ...me.gen }, signal: me.controller.signal
             });
             drafts.delete(me.messageKey);
-            if (s !== me) { Kit.toast({ title: '삽화 완성', kind: 'ok', body: me.state.title || '채팅에 넣었어.' }); return; }
+            if (s !== me) { Kit.toast({ title: '삽화 완성', kind: 'ok', body: me.state.title || '채팅에 넣었어요.' }); return; }
             Object.assign(me, { rec, view: rec.index, dirty: false, restored: false });
         } catch (err) {
             if (s === me && err?.name !== 'AbortError') me.error = err.message;
@@ -185,14 +185,14 @@ const Studio = (() => {
         const overlay = busy() ? `<div class="busy"><div class="busy-card">${Kit.spinner()}<b>${esc(s.phaseText)}</b><button class="button" data-do="cancel">취소</button></div></div>` : '';
         const picture = shot
             ? `<img data-img="${esc(shot.imageId)}" alt="">`
-            : `<div class="empty-state">${icon.photo}<b>${s.state ? '아직 그림이 없어' : '장면을 읽는 중'}</b><span>${s.state ? '칸별 프롬프트를 확인하고 생성을 눌러줘.' : ''}</span></div>`;
+            : `<div class="empty-state">${icon.photo}<b>${s.state ? '아직 그림이 없어요' : '장면을 읽는 중'}</b><span>${s.state ? '칸별 프롬프트를 확인하고 「생성」을 눌러 주세요.' : ''}</span></div>`;
         const strip = shots.length ? `
           <div class="strip scroll">
             ${shots.map((x, i) => `<button class="thumb${i === s.view ? ' is-on' : ''}" data-thumb="${i}" title="${i + 1}번째 · seed ${x.seed}"><img data-img="${esc(x.imageId)}" alt="">${i === s.rec.index ? `<span class="pin" title="채팅에 보이는 그림">${icon.pin}</span>` : ''}</button>`).join('')}
             <div class="strip-tools">
               <button class="iconbutton" data-do="show-in-chat" title="이 그림을 채팅에 표시"${s.view === s.rec.index ? ' disabled' : ''}>${icon.check}</button>
-              <button class="iconbutton" data-do="load-prompt" title="이 그림의 프롬프트 불러오기">${icon.stack}</button>
-              <button class="iconbutton" data-do="reuse-seed" title="이 그림의 시드 쓰기">${icon.again}</button>
+              <button class="iconbutton" data-do="load-prompt" title="이 그림의 프롬프트 불러오기">${icon.text}</button>
+              <button class="iconbutton" data-do="reuse-seed" title="이 그림의 시드 쓰기">${icon.dice}</button>
               <button class="iconbutton" data-do="delete-view" title="이 그림 삭제">${icon.bin}</button>
             </div>
           </div>` : '';
@@ -249,7 +249,7 @@ const Studio = (() => {
               <button class="button is-ghost" data-do="preset">프리셋</button>
               <button class="button is-ghost" data-do="save-style" title="모든 장면에 쓰는 기본 스타일로 저장">기본값으로 저장</button>
             </div>
-            ${area('style.pos', st.style.pos, { placeholder: 'artist:이름, 화풍 태그…  (캐릭터 칸에 넣은 작가 태그도 여기로 올라와)' })}
+            ${area('style.pos', st.style.pos, { placeholder: 'artist:이름, 화풍 태그…  (캐릭터 칸에 넣은 작가 태그도 여기로 올라와요)' })}
           </div>
           <div class="block">
             <div class="block-head"><span class="swatch k-scene"></span><span class="block-name">장면</span><span class="dim small">인원수 · 구도 · 배경 · 조명 — AI</span></div>
@@ -261,7 +261,7 @@ const Studio = (() => {
 
         <div class="caption"><span>캐릭터 프롬프트</span><span class="layer-hint">${icon.person}char_captions · 인물마다</span><span class="fill"></span><span class="tag" data-tok="chars"></span></div>
         <div class="card">
-          ${st.chars.length ? st.chars.map(charHtml).join('') : '<div class="cell"><span class="cell-label dim">이 장면에 인물 칸이 없어. 배경만 그리거나 아래에서 추가해.</span></div>'}
+          ${st.chars.length ? st.chars.map(charHtml).join('') : '<div class="cell"><span class="cell-label dim">이 장면에는 인물 칸이 없어요. 배경만 그리거나 아래에서 추가하세요.</span></div>'}
           <div class="cell is-foot"><button class="button is-ghost is-mini" data-do="add-char" style="margin-left:-6px">${icon.add}인물 추가</button><span class="fill"></span><span class="dim small">${m.label} 최대 ${m.maxChars}명</span></div>
         </div>
 
@@ -305,12 +305,12 @@ const Studio = (() => {
             <div class="block-head">
               <span class="swatch ${swatch(i)}"></span>
               <span class="block-name">${esc(c.name || `인물 ${i + 1}`)}</span>
-              <span class="tag ${saved ? 'is-blue' : 'is-orange'}">${saved ? '등록' : '엑스트라'}</span>
+              <span class="tag${saved ? ' is-blue' : ''}">${saved ? '등록' : '엑스트라'}</span>
               <span class="tag tokens" data-tok="char${i}"></span>
               <span class="fill"></span>
               ${s.gen.useCoords ? Kit.seg(`pos${i}`, [['left', '좌'], ['center', '중'], ['right', '우']], c.position || '', 'is-small') : ''}
               ${saved
-                ? `<button class="iconbutton is-small" data-do="reload-look" data-i="${i}" title="저장된 외형으로 되돌리기">${icon.again}</button>`
+                ? `<button class="iconbutton is-small" data-do="reload-look" data-i="${i}" title="저장된 외형으로 되돌리기">${icon.undo}</button>`
                 : `<button class="button is-ghost" data-do="adopt" data-i="${i}" title="다음 장면부터 같은 외형으로 그리게 캐릭터로 저장">${icon.add}등록</button>`}
               <button class="iconbutton is-small" data-do="copy-char" data-i="${i}" title="이 인물 복사">${icon.copy}</button>
               <button class="iconbutton is-small" data-do="remove-char" data-i="${i}" title="이 칸 빼기">${icon.close}</button>
@@ -318,7 +318,7 @@ const Studio = (() => {
             </div>
             <div class="subrow">
               <span class="sublabel fill">외형 · 의상</span>
-              <button class="button is-ghost is-mini" data-do="swap-char" data-i="${i}" title="등록된 캐릭터 외형·의상으로 교체 (행동·표정은 유지)">${icon.person}기존 캐 불러오기</button>
+              <button class="button is-ghost is-mini" data-do="swap-char" data-i="${i}" title="등록된 캐릭터 외형·의상으로 교체 (행동·표정은 유지)">${icon.person}등록 캐릭터 불러오기</button>
             </div>
             ${area(`chars.${i}.look`, c.look, { short: true, placeholder: 'girl, black hair, school uniform…' })}
             ${sub('행동 · 표정 · 자세', 'AI')}
@@ -374,14 +374,14 @@ const Studio = (() => {
               <div class="gauge-bar">${parts.map(([k, , n]) => `<i class="${k}" style="width:${Math.min(100, (n / b.limit) * 100)}%"></i>`).join('')}</div>
               <div class="gauge-legend">${parts.map(([k, name, n]) => `<span class="${k}">${esc(name)} ${n}</span>`).join('')}
                 <span class="gauge-total">${b.shared ? '합산' : '베이스'} 약 ${b.shared ? b.used : b.base} / ${b.limit}</span></div>
-              ${!b.shared && b.chars ? `<div class="gauge-legend"><span class="dim">V5는 캐릭터 칸(약 ${b.chars})이 베이스 예산과 따로야.</span></div>` : ''}`;
+              ${!b.shared && b.chars ? `<div class="gauge-legend"><span class="dim">V5는 캐릭터 칸(약 ${b.chars})을 베이스 예산과 따로 세요.</span></div>` : ''}`;
         }
 
         const hints = box.querySelector('[data-hints]');
         if (hints) {
             const list = [...out.notes];
             if (s.error) list.unshift({ level: 'error', text: s.error });
-            if (s.restored) list.unshift({ level: 'info', text: '창을 닫기 전에 고치던 내용을 불러왔어.', act: ['discard-draft', '버리고 처음부터'] });
+            if (s.restored) list.unshift({ level: 'info', text: '창을 닫기 전에 고치던 내용을 불러왔어요.', act: ['discard-draft', '버리고 처음부터'] });
             hints.innerHTML = list.map(n => `<div class="hint is-${n.level}">${n.level === 'info' ? icon.info : icon.warn}<span class="fill">${esc(n.text)}</span>${n.act ? `<button class="button" data-do="${n.act[0]}">${esc(n.act[1])}</button>` : ''}</div>`).join('');
         }
 
@@ -526,13 +526,13 @@ const Studio = (() => {
                 if (sid && d.storyStyle?.[sid]) delete d.storyStyle[sid];
             });
             s.styleEdited = false;
-            Kit.toast({ title: '기본 스타일로 저장했어', kind: 'ok', body: '앞으로 모든 장면의 베이스 맨 앞에 들어가.' });
+            Kit.toast({ title: '기본 스타일로 저장했어요', kind: 'ok', body: '앞으로 모든 장면의 베이스 맨 앞에 들어가요.' });
         },
         preset: btn => {
             const p = Prefs.get();
             const saved = p.presets.length
                 ? p.presets.map(x => ({ label: x.name, sub: x.pos.slice(0, 60), value: x }))
-                : [{ label: '저장된 프리셋 없음', sub: '설정 → 스타일에서 만들 수 있어', value: null }];
+                : [{ label: '저장된 프리셋 없음', sub: '설정 → 스타일에서 만들 수 있어요', value: null }];
             Kit.menu(btn, [{ header: '스타일 프리셋' }, ...saved, { sep: true }, { label: '설정의 기본 스타일 불러오기', value: 'default' }, { label: '지금 스타일을 새 프리셋으로 저장…', value: 'new' }], async ({ value }) => {
                 if (!value) return;
                 if (value === 'new') {
@@ -574,11 +574,11 @@ const Studio = (() => {
         },
         adopt: btn => {
             const c = s.state.chars[Number(btn.dataset.i)];
-            if (!c.look.trim()) { Kit.toast({ title: '외형을 먼저 채워줘', body: '외형·의상 칸이 비어 있으면 등록해도 쓸 게 없어.' }); return; }
+            if (!c.look.trim()) { Kit.toast({ title: '외형을 먼저 채워 주세요', body: '외형·의상 칸이 비어 있으면 등록해도 쓸 내용이 없어요.' }); return; }
             c.id = Engine.adopt(c);
             c.source = 'saved';
             draw();
-            Kit.toast({ title: `'${c.name}'을(를) 등록했어`, kind: 'ok', body: '이 채팅방에서 켜졌어. 이름과 외형은 설정 → 캐릭터에서 다듬을 수 있어.' });
+            Kit.toast({ title: `'${c.name}'을(를) 등록했어요`, kind: 'ok', body: '이 채팅방에서 켜 뒀어요. 이름과 외형은 설정 → 캐릭터에서 다듬을 수 있어요.' });
         },
         'swap-char': btn => {
             const idx = Number(btn.dataset.i);
@@ -586,7 +586,7 @@ const Studio = (() => {
             if (!slot) return;
             const p = Prefs.get();
             if (!p.characters.length) {
-                Kit.toast({ title: '등록된 캐릭터가 없어', body: '설정 → 캐릭터에서 먼저 등록해 줘.', actions: [{ label: '캐릭터 설정', primary: true, onClick: () => Settings.open('chars') }] });
+                Kit.toast({ title: '등록된 캐릭터가 없어요', body: '설정 → 캐릭터에서 먼저 등록해 주세요.', actions: [{ label: '캐릭터 설정', primary: true, onClick: () => Settings.open('chars') }] });
                 return;
             }
             const inRoom = Prefs.activeCharIds(s.roomId, p);
@@ -611,7 +611,7 @@ const Studio = (() => {
                 });
                 s.dirty = true;
                 draw();
-                Kit.toast({ title: `'${value.name}' 외형을 불러왔어`, kind: 'ok' });
+                Kit.toast({ title: `'${value.name}' 외형을 불러왔어요`, kind: 'ok' });
             });
         },
         'copy-char': async btn => {
@@ -619,13 +619,13 @@ const Studio = (() => {
             if (!c) return;
             const text = Chars.format({ name: c.name, aliases: c.aliases, look: c.look, outfit: '', uc: c.uc });
             try { await navigator.clipboard.writeText(text); } catch (_) { /* 무시 */ }
-            Kit.toast({ title: `'${c.name || '인물'}' 복사했어`, kind: 'ok', body: '설정 → 캐릭터 → 붙여넣기로 바로 등록할 수 있어.' });
+            Kit.toast({ title: `'${c.name || '인물'}' 복사했어요`, kind: 'ok', body: '설정 → 캐릭터 → 붙여넣기로 바로 등록할 수 있어요.' });
         },
         'remove-char': btn => { s.state.chars.splice(Number(btn.dataset.i), 1); draw(); },
         'reload-look': btn => {
             const c = s.state.chars[Number(btn.dataset.i)];
             const saved = Prefs.get().characters.find(x => x.id === c.id);
-            if (!saved) { Kit.toast({ title: '저장된 인물을 찾지 못했어', kind: 'err' }); return; }
+            if (!saved) { Kit.toast({ title: '저장된 인물을 찾지 못했어요', kind: 'err' }); return; }
             Object.assign(c, { look: Tags.join([saved.look, saved.outfit]), uc: saved.uc, name: saved.name });
             draw();
         },
@@ -642,7 +642,7 @@ const Studio = (() => {
             s.state = Engine.copy(shot.state);
             s.styleEdited = true;
             draw();
-            Kit.toast({ title: '그 그림의 프롬프트를 불러왔어' });
+            Kit.toast({ title: '그 그림의 프롬프트를 불러왔어요' });
         },
         'reuse-seed': () => {
             const shot = shotInView();

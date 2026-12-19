@@ -16,13 +16,17 @@ export const MODULES = [
     'boot.js'
 ];
 
+// 설정 창 사이드바에 쓰는 앱 아이콘은 머리말의 @icon 을 그대로 쓴다 (한 곳에서만 관리)
+const header = src('header.txt').replace('__VERSION__', version);
+const appIcon = header.match(/^\/\/ @icon\s+(.+)$/m)?.[1].trim() || '';
+
 const parts = [
     `const VERSION = ${JSON.stringify(version)};`,
+    `const APP_ICON = ${JSON.stringify(appIcon)};`,
     `const SHELL_CSS = ${JSON.stringify(src('ui/shell.css'))};`,
     `const PAGE_CSS = ${JSON.stringify(src('ui/page.css'))};`,
     ...MODULES.map(m => `// ── ${m} ──\n${src(m)}`)
 ];
-const header = src('header.txt').replace('__VERSION__', version);
 const out = `${header}\n(() => {\n'use strict';\n\n${parts.join('\n\n')}\n})();\n`;
 writeFileSync(`${root}crack-painter.user.js`, out);
 console.log(`crack-painter.user.js ${version} · ${(out.length / 1024).toFixed(1)} KB`);

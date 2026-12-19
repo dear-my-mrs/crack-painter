@@ -64,7 +64,7 @@ const Import2 = (() => {
             return 0;    // 다음에 다시 시도
         }
         GM_setValue(FLAG, true);
-        if (moved) Kit.toast({ title: `2.0에서 만든 삽화 ${moved}장을 가져왔어`, kind: 'ok', body: '채팅과 삽화 갤러리에서 볼 수 있어.' });
+        if (moved) Kit.toast({ title: `2.0에서 만든 삽화 ${moved}장을 가져왔어요`, kind: 'ok', body: '채팅과 삽화 갤러리에서 볼 수 있어요.' });
         return moved;
     }
 

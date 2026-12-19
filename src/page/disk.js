@@ -31,7 +31,7 @@ const Disk = (() => {
     }
 
     async function choose(storyId = '') {
-        if (!supported) throw new Error('이 브라우저는 폴더 지정을 지원하지 않아. Chrome·Edge·Whale에서 쓸 수 있어.');
+        if (!supported) throw new Error('이 브라우저는 폴더 지정을 지원하지 않아요. Chrome·Edge·Whale에서 쓸 수 있어요.');
         const picked = await window.showDirectoryPicker({ id: 'crack-painter', mode: 'readwrite', startIn: 'pictures' });
         if (storyId) {
             storyDirs.set(storyId, picked);
@@ -112,7 +112,7 @@ const Disk = (() => {
         const dedicated = sid ? storyDirs.get(sid) : null;
         if (dedicated) {
             try {
-                if ((await dedicated.queryPermission({ mode: 'readwrite' })) !== 'granted') throw new Error(`'${sname}' 전용 폴더 권한이 없어. 설정 → 저장 공간에서 "다시 허용"을 눌러줘.`);
+                if ((await dedicated.queryPermission({ mode: 'readwrite' })) !== 'granted') throw new Error(`'${sname}' 전용 폴더 권한이 없어요. 설정 → 저장 공간에서 「다시 허용」을 눌러 주세요.`);
                 const w = await (await dedicated.getFileHandle(name, { create: true })).createWritable();
                 await w.write(blob);
                 await w.close();
@@ -120,7 +120,7 @@ const Disk = (() => {
             } catch (e) {
                 if (!warnedOnce) {
                     warnedOnce = true;
-                    Kit.toast({ title: '스토리 폴더에 저장하지 못했어', body: `${e.message} (브라우저 안에는 저장됐어)`, kind: 'err', actions: [{ label: '설정 열기', onClick: () => Settings.open('storage') }] });
+                    Kit.toast({ title: '스토리 폴더에 저장하지 못했어요', body: `${e.message} (브라우저 안에는 저장됐어요)`, kind: 'err', actions: [{ label: '설정 열기', onClick: () => Settings.open('storage') }] });
                 }
                 return { ok: false };
             }
@@ -128,7 +128,7 @@ const Disk = (() => {
 
         if (opt.enabled && dir) {
             try {
-                if ((await dir.queryPermission({ mode: 'readwrite' })) !== 'granted') throw new Error('폴더 권한이 없어. 설정 → 저장 공간에서 "다시 허용"을 눌러줘.');
+                if ((await dir.queryPermission({ mode: 'readwrite' })) !== 'granted') throw new Error('폴더 권한이 없어요. 설정 → 저장 공간에서 「다시 허용」을 눌러 주세요.');
                 const perStory = opt.perRoom !== false;
                 const target = perStory ? await dir.getDirectoryHandle(sname, { create: true }) : dir;
                 const w = await (await target.getFileHandle(name, { create: true })).createWritable();
@@ -138,7 +138,7 @@ const Disk = (() => {
             } catch (e) {
                 if (!warnedOnce) {
                     warnedOnce = true;
-                    Kit.toast({ title: '폴더에 저장하지 못했어', body: `${e.message} (브라우저 안에는 저장됐어)`, kind: 'err', actions: [{ label: '설정 열기', onClick: () => Settings.open('storage') }] });
+                    Kit.toast({ title: '폴더에 저장하지 못했어요', body: `${e.message} (브라우저 안에는 저장됐어요)`, kind: 'err', actions: [{ label: '설정 열기', onClick: () => Settings.open('storage') }] });
                 }
                 return { ok: false };
             }

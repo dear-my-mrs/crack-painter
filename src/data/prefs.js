@@ -210,7 +210,7 @@ const Prefs = (() => {
 
     function restore(data) {
         if (!data || data.app !== 'crack-painter' || data.kind !== 'settings-backup') {
-            throw new Error('크랙 페인터 설정 백업 파일이 아니야.');
+            throw new Error('크랙 페인터 설정 백업 파일이 아니에요.');
         }
         const counts = { characters: 0, presets: 0, rooms: 0, keys: 0 };
         const keyMap = { nai: 'naiKey', gemini: 'geminiKey', claude: 'claudeKey', deepseek: 'deepseekKey' };

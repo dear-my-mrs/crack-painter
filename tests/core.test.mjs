@@ -249,7 +249,7 @@ test('설정 백업과 복원 (키 선택, 캐릭터 병합, v1 호환)', () => 
     assert.equal(v1Counts.keys, 2);
     assert.equal(c.Prefs.get().style.pos, 'artist:v1');
     assert.equal(c.Prefs.keys().claudeKey, 'sk-ant-v1');
-    assert.throws(() => c.Prefs.restore({ app: 'other' }), /백업 파일이 아니야/);
+    assert.throws(() => c.Prefs.restore({ app: 'other' }), /백업 파일이 아니에요/);
 });
 
 test('카메라 기본값: 2::pov, portrait, candid shot:: 적용 및 중복 제거', () => {

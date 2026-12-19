@@ -6,8 +6,8 @@ const Http = (() => {
     const serviceOf = url => (SERVICES.find(([re]) => re.test(String(url || ''))) || [null, '서버'])[1];
 
     const STATUS_WORDS = {
-        400: '요청 형식 오류', 401: '키가 틀렸거나 만료됐어', 402: 'Anlas(결제 잔액)가 부족해', 403: '권한이 없어',
-        404: '주소나 모델을 찾지 못했어', 409: '이미 다른 생성이 진행 중이야', 429: '요청이 너무 잦아 · 잠깐 뒤에 다시',
+        400: '요청 형식 오류', 401: '키가 틀렸거나 만료됐어요', 402: 'Anlas(결제 잔액)가 부족해요', 403: '권한이 없어요',
+        404: '주소나 모델을 찾지 못했어요', 409: '이미 다른 생성이 진행 중이에요', 429: '요청이 너무 잦아요 · 잠깐 뒤에 다시 해 주세요',
         500: '서버 오류', 503: '서버가 바빠'
     };
 
@@ -23,21 +23,21 @@ const Http = (() => {
     // 서비스마다 흔한 실패는 원인과 고칠 곳(pane)을 같이 알려 준다.
     function known(service, status, detail) {
         if (service === 'Gemini' && (status === 403 || /API key not valid|API_KEY_INVALID|api key/i.test(detail))) {
-            return { text: 'Gemini 키가 올바르지 않아. NovelAI 토큰(pst-…)이 아니라 Google AI Studio에서 받은 AIza… 키를 넣어야 해.', pane: 'api' };
+            return { text: 'Gemini 키가 올바르지 않아요. NovelAI 토큰(pst-…)이 아니라 Google AI Studio에서 받은 AIza… 키를 넣어야 해요.', pane: 'api' };
         }
-        if (service === 'Claude' && status === 401) return { text: 'Claude 키가 올바르지 않아. Anthropic 콘솔에서 받은 sk-ant-… 키를 넣어줘.', pane: 'api' };
-        if (service === 'Claude' && status === 400 && /credit balance/i.test(detail)) return { text: 'Claude API 크레딧 잔액이 부족해. Anthropic 콘솔에서 크레딧을 충전해줘.' };
-        if (service === 'DeepSeek' && status === 401) return { text: 'DeepSeek 키가 올바르지 않아.', pane: 'api' };
+        if (service === 'Claude' && status === 401) return { text: 'Claude 키가 올바르지 않아요. Anthropic 콘솔에서 받은 sk-ant-… 키를 넣어 주세요.', pane: 'api' };
+        if (service === 'Claude' && status === 400 && /credit balance/i.test(detail)) return { text: 'Claude API 크레딧 잔액이 부족해요. Anthropic 콘솔에서 크레딧을 충전해 주세요.' };
+        if (service === 'DeepSeek' && status === 401) return { text: 'DeepSeek 키가 올바르지 않아요.', pane: 'api' };
         if (service === 'NovelAI') {
-            if (status === 401) return { text: 'NovelAI 토큰이 틀렸거나 만료됐어. NovelAI 설정에서 새 토큰을 받아 넣어줘.', pane: 'api' };
-            if (status === 402) return { text: 'NovelAI 구독이 없거나 Anlas가 부족해.' };
-            if (status === 400) return { text: `NovelAI가 요청 내용을 거부했어. 토큰 문제는 아니야(토큰이 틀리면 401이 떠).${detail ? ` 서버 메시지: ${detail}` : ''}` };
+            if (status === 401) return { text: 'NovelAI 토큰이 틀렸거나 만료됐어요. NovelAI 설정에서 새 토큰을 받아 넣어 주세요.', pane: 'api' };
+            if (status === 402) return { text: 'NovelAI 구독이 없거나 Anlas가 부족해요.' };
+            if (status === 400) return { text: `NovelAI가 요청 내용을 거부했어요. 토큰 문제는 아니에요(토큰이 틀리면 401이 떠요).${detail ? ` 서버 메시지: ${detail}` : ''}` };
         }
         return null;
     }
 
     function cancelled() {
-        return Object.assign(new Error('취소했어.'), { name: 'AbortError' });
+        return Object.assign(new Error('취소했어요.'), { name: 'AbortError' });
     }
 
     function bodyText(res) {
@@ -87,10 +87,10 @@ const Http = (() => {
                         return;
                     }
                     if (responseType === 'arraybuffer') { settle(resolve, res.response); return; }
-                    try { settle(resolve, JSON.parse(res.responseText)); } catch (_) { settle(reject, new Error('응답을 JSON으로 읽지 못했어.')); }
+                    try { settle(resolve, JSON.parse(res.responseText)); } catch (_) { settle(reject, new Error('응답을 JSON으로 읽지 못했어요.')); }
                 },
-                onerror: () => settle(reject, new Error('네트워크 오류 · 연결이나 확장 프로그램의 도메인 허용을 확인해줘.')),
-                ontimeout: () => settle(reject, new Error('응답 시간이 초과됐어.')),
+                onerror: () => settle(reject, new Error('네트워크 오류 · 연결이나 확장 프로그램의 도메인 허용을 확인해 주세요.')),
+                ontimeout: () => settle(reject, new Error('응답 시간이 초과됐어요.')),
                 onabort: () => settle(reject, cancelled())
             });
         });

@@ -42,7 +42,7 @@ const Vault = (() => {
             use(t.objectStore(table));
             t.oncomplete = () => resolve();
             t.onerror = () => reject(t.error);
-            t.onabort = () => reject(t.error || new Error('저장소 작업이 중단됐어.'));
+            t.onabort = () => reject(t.error || new Error('저장소 작업이 중단됐어요.'));
         });
     }
 

@@ -56,7 +56,7 @@ const Gallery = (() => {
         g.win.right(Kit.seg('scope', [['room', '이 채팅방'], ['all', '전체']], g.scope));
         if (g.view >= 0) { drawOne(); return; }
         if (!g.items.length) {
-            g.win.body.innerHTML = `<div class="wall-empty">${icon.photo}<b>${g.scope === 'room' ? '이 채팅방에서 만든 삽화가 없어' : '아직 만든 삽화가 없어'}</b><span>답변 아래의 붓이나 번개 버튼으로 만들어 봐.</span></div>`;
+            g.win.body.innerHTML = `<div class="wall-empty">${icon.photo}<b>${g.scope === 'room' ? '이 채팅방에서 만든 삽화가 없어요' : '아직 만든 삽화가 없어요'}</b><span>답변 아래의 그림 버튼이나 번개 버튼으로 만들어 보세요.</span></div>`;
             return;
         }
         // 같은 날(전체 보기면 같은 날·같은 방)끼리 묶는다
@@ -99,7 +99,7 @@ const Gallery = (() => {
         if (!it) { g.view = -1; draw(); return; }
         const { shot } = it;
         const here = it.roomId === Site.room();
-        const away = here ? '' : ' disabled title="그 채팅방에서 열어야 해"';
+        const away = here ? '' : ' disabled title="그 채팅방에서 열어야 해요"';
         const size = Nai.SIZES[shot.gen?.size] || Nai.SIZES.portrait;
         g.win.title(it.title || '장면', `${g.view + 1} / ${g.items.length}`);
         g.win.body.innerHTML = `
@@ -110,7 +110,7 @@ const Gallery = (() => {
               <button class="iconbutton look-nav is-next" data-do="next"${g.view >= g.items.length - 1 ? ' disabled' : ''} title="다음 (→)">${icon.next}</button>
             </div>
             <div class="look-side scroll">
-              <button class="button is-ghost" data-do="back">${icon.back}모든 삽화</button>
+              <div class="line"><button class="button is-ghost" data-do="back" style="margin-left:-6px">${icon.back}모든 삽화</button><span class="fill"></span><button class="button is-danger" data-do="delete" title="이 삽화 삭제">${icon.bin}</button></div>
               <div class="caption">정보</div>
               <div class="card">
                 <div class="cell"><span class="cell-label"><b>${esc(it.title || '제목 없음')}</b><small>${esc(it.roomName)} · ${day(shot.createdAt)} ${clock(shot.createdAt)}</small></span></div>
@@ -118,10 +118,8 @@ const Gallery = (() => {
               </div>
               <div class="line" style="margin:12px 0 0;flex-wrap:wrap">
                 <button class="button" data-do="save">${icon.save}저장</button>
-                <button class="button" data-do="goto"${away}>${icon.next}채팅에서 보기</button>
+                <button class="button" data-do="goto"${away}>${icon.chat}채팅에서 보기</button>
                 <button class="button" data-do="studio"${away}>${icon.pen}스튜디오</button>
-                <span class="fill"></span>
-                <button class="button is-danger" data-do="delete">${icon.bin}</button>
               </div>
               <div class="caption"><span>보낸 프롬프트</span><span class="fill"></span><button class="button is-ghost" data-do="copy">복사</button></div>
               <pre class="look-prompt">${esc(promptText(shot.sent))}</pre>
@@ -132,7 +130,7 @@ const Gallery = (() => {
 
     function answerOnScreen(it) {
         const md = Site.byKey(it.messageKey);
-        if (!md) Kit.toast({ title: '그 답변이 화면에 없어', body: '위로 스크롤해서 그 답변을 불러온 다음 다시 눌러줘.' });
+        if (!md) Kit.toast({ title: '그 답변이 화면에 없어요', body: '위로 스크롤해서 그 답변을 불러온 다음 다시 눌러 주세요.' });
         return md;
     }
 
@@ -156,7 +154,7 @@ const Gallery = (() => {
                 break;
             }
             case 'copy':
-                try { await navigator.clipboard.writeText(promptText(it.shot.sent)); Kit.toast({ title: '프롬프트를 복사했어', kind: 'ok' }); } catch (_) { Kit.toast({ title: '복사하지 못했어', kind: 'err' }); }
+                try { await navigator.clipboard.writeText(promptText(it.shot.sent)); Kit.toast({ title: '프롬프트를 복사했어요', kind: 'ok' }); } catch (_) { Kit.toast({ title: '복사하지 못했어요', kind: 'err' }); }
                 break;
             case 'goto': {
                 const md = it && answerOnScreen(it);

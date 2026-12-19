@@ -153,7 +153,7 @@ ${v5
     const wait = ms => new Promise(r => setTimeout(r, ms));
 
     async function gemini({ key, model, thinking, sys, prompt, signal }) {
-        if (!key) throw Object.assign(new Error('Gemini 키가 없어. 설정 → 연결에서 넣어줘.'), { code: 'NO_KEY', pane: 'api' });
+        if (!key) throw Object.assign(new Error('Gemini 키가 없어요. 설정 → 연결에서 넣어 주세요.'), { code: 'NO_KEY', pane: 'api' });
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
         const body = {
             systemInstruction: { parts: [{ text: sys }] },
@@ -178,16 +178,16 @@ ${v5
                 throw e;
             }
         }
-        if (res?.promptFeedback?.blockReason) throw new Error(`Gemini가 요청을 막았어 (${res.promptFeedback.blockReason}).`);
+        if (res?.promptFeedback?.blockReason) throw new Error(`Gemini가 요청을 막았어요 (${res.promptFeedback.blockReason}).`);
         const first = res?.candidates?.[0];
         const reply = (first?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('').trim();
-        if (!reply) throw new Error(`Gemini 응답이 비었어${first?.finishReason ? ` (${first.finishReason})` : ''}.`);
+        if (!reply) throw new Error(`Gemini 응답이 비었어요${first?.finishReason ? ` (${first.finishReason})` : ''}.`);
         return reply;
     }
 
     // ── Claude ──────────────────────────────────────────
     async function claude({ key, model, thinking, sys, prompt, signal }) {
-        if (!key) throw Object.assign(new Error('Claude 키가 없어. 설정 → 연결에서 넣어줘.'), { code: 'NO_KEY', pane: 'api' });
+        if (!key) throw Object.assign(new Error('Claude 키가 없어요. 설정 → 연결에서 넣어 주세요.'), { code: 'NO_KEY', pane: 'api' });
         const body = {
             model,
             max_tokens: 2500,
@@ -230,14 +230,14 @@ ${v5
         const reply = (res?.content || []).filter(b => b.type === 'text').map(b => b.text || '').join('').trim();
         if (!reply) {
             const why = res?.stop_reason === 'refusal' ? ' (안전 정책으로 거절됨)' : res?.stop_reason ? ` (${res.stop_reason})` : '';
-            throw new Error(`Claude 응답이 비었어${why}.`);
+            throw new Error(`Claude 응답이 비었어요${why}.`);
         }
         return reply;
     }
 
     // ── DeepSeek ────────────────────────────────────────
     async function deepseek({ key, model, thinking, sys, prompt, signal }) {
-        if (!key) throw Object.assign(new Error('DeepSeek 키가 없어. 설정 → 연결에서 넣어줘.'), { code: 'NO_KEY', pane: 'api' });
+        if (!key) throw Object.assign(new Error('DeepSeek 키가 없어요. 설정 → 연결에서 넣어 주세요.'), { code: 'NO_KEY', pane: 'api' });
         const body = {
             model,
             messages: [{ role: 'system', content: sys }, { role: 'user', content: prompt }],
@@ -261,7 +261,7 @@ ${v5
             try { res = await post(); } catch (_) { throw first; }
         }
         const reply = String(res?.choices?.[0]?.message?.content || '').trim();
-        if (!reply) throw new Error('DeepSeek 응답이 비었어.');
+        if (!reply) throw new Error('DeepSeek 응답이 비었어요.');
         return reply;
     }
 

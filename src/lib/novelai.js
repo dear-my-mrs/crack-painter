@@ -192,7 +192,7 @@ const Nai = (() => {
             const unzip = (typeof fflate !== 'undefined' ? fflate : window.fflate).unzipSync;
             const files = unzip(b);
             const hit = Object.keys(files).find(n => /\.(png|jpe?g|webp)$/i.test(n));
-            if (!hit) throw new Error(serverText(Object.values(files)[0] || new Uint8Array()) || 'NAI 응답 압축 안에 이미지가 없어.');
+            if (!hit) throw new Error(serverText(Object.values(files)[0] || new Uint8Array()) || 'NAI 응답 압축 안에 이미지가 없어요.');
             return new Blob([files[hit]], { type: mimeOfName(hit) });
         }
         if (type === 'unknown') {
@@ -201,7 +201,7 @@ const Nai = (() => {
             const jpg = firstJpeg(b);
             if (jpg) return new Blob([jpg], { type: MIME.jpeg });
         }
-        throw new Error(serverText(b) || 'NAI 응답에서 이미지를 찾지 못했어.');
+        throw new Error(serverText(b) || 'NAI 응답에서 이미지를 찾지 못했어요.');
     }
 
     // 서버가 400으로 거절할 값은 보내기 전에 잡는다
@@ -213,7 +213,7 @@ const Nai = (() => {
         if (!Number.isFinite(p.cfg_rescale) || p.cfg_rescale < 0 || p.cfg_rescale > 1) bad.push(`Rescale ${p.cfg_rescale} (0~1)`);
         if (p.width % 64 || p.height % 64) bad.push(`크기 ${p.width}×${p.height}`);
         if (!String(body.input || '').trim()) bad.push('베이스 프롬프트가 비어 있음');
-        if (bad.length) throw Object.assign(new Error(`생성 옵션 값이 잘못됐어: ${bad.join(', ')}. 설정 → 생성 옵션에서 고쳐줘.`), { pane: 'gen' });
+        if (bad.length) throw Object.assign(new Error(`생성 옵션 값이 잘못됐어요: ${bad.join(', ')}. 설정 → 생성 옵션에서 고쳐 주세요.`), { pane: 'gen' });
     }
 
     function summary(body, assembled) {
@@ -232,7 +232,7 @@ const Nai = (() => {
     }
 
     async function draw({ assembled, gen, apiKey, seed, signal }) {
-        if (!apiKey) throw Object.assign(new Error('NovelAI 키가 없어. 설정 → 연결에서 넣어줘.'), { code: 'NO_KEY', pane: 'api' });
+        if (!apiKey) throw Object.assign(new Error('NovelAI 키가 없어요. 설정 → 연결에서 넣어 주세요.'), { code: 'NO_KEY', pane: 'api' });
         const useSeed = seed === '' || seed == null || !Number.isFinite(Number(seed)) ? randomSeed() : Number(seed);
         const body = payload(assembled, gen, useSeed);
         check(body);

@@ -78,7 +78,7 @@ const Compose = (() => {
 
         const active = (st.chars || []).filter(c => c && c.enabled !== false);
         if (active.length > m.maxChars) {
-            notes.push({ level: 'warn', text: `${m.label}는 캐릭터 칸이 최대 ${m.maxChars}개라서 ${active.length - m.maxChars}명은 빠졌어.` });
+            notes.push({ level: 'warn', text: `${m.label}는 캐릭터 칸이 최대 ${m.maxChars}개라서 ${active.length - m.maxChars}명은 빠졌어요.` });
         }
         const slots = active.slice(0, m.maxChars);
 
@@ -90,7 +90,7 @@ const Compose = (() => {
             const { keep, lifted } = sortLook(c.look);
             if (lifted.length) {
                 liftedStyle.push(...lifted);
-                notes.push({ level: 'info', text: `'${label}' 외형 칸의 작가·화풍 태그 ${lifted.length}개를 베이스로 옮겼어.` });
+                notes.push({ level: 'info', text: `'${label}' 외형 칸의 작가·화풍 태그 ${lifted.length}개를 베이스로 옮겼어요.` });
             }
             const action = T.split(T.dropNames(c.action, names)).filter(notFrameOrCount);
             const sentence = v5 ? T.dropNames(c.caption, names).trim() : '';
@@ -114,7 +114,7 @@ const Compose = (() => {
             if (chars.length && T.kind(t) === 'appearance') { droppedLooks += 1; return false; }
             return true;
         });
-        if (droppedLooks) notes.push({ level: 'info', text: `장면 칸의 머리색·눈색 같은 외형 태그 ${droppedLooks}개는 캐릭터 칸이 맡으니까 뺐어.` });
+        if (droppedLooks) notes.push({ level: 'info', text: `장면 칸의 머리색·눈색 같은 외형 태그 ${droppedLooks}개는 캐릭터 칸이 맡으니까 뺐어요.` });
         const sceneSentence = v5 ? T.dropNames(scene.caption, names).trim() : '';
 
         let count = String(scene.count || '').trim();
@@ -140,8 +140,8 @@ const Compose = (() => {
             notes.push({
                 level: 'warn',
                 text: m.shared
-                    ? `${m.label}는 베이스와 캐릭터 칸이 ${m.budget}토큰을 나눠 써. 지금 약 ${used}토큰이라 뒤쪽 태그가 잘릴 수 있어.`
-                    : `베이스가 약 ${used}/${m.budget}토큰이라 뒤쪽이 잘릴 수 있어.`
+                    ? `${m.label}는 베이스와 캐릭터 칸이 ${m.budget}토큰을 나눠 써요. 지금 약 ${used}토큰이라 뒤쪽 태그가 잘릴 수 있어요.`
+                    : `베이스가 약 ${used}/${m.budget}토큰이라 뒤쪽이 잘릴 수 있어요.`
             });
         }
         return { model: m.id, family: m.family, base, baseNeg, count, chars, budget, notes };

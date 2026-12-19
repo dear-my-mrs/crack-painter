@@ -46,8 +46,8 @@ const Engine = (() => {
     });
 
     // ── 오류 ───────────────────────────────────────────
-    function report(err, title = '실패했어') {
-        if (err?.name === 'AbortError') { Kit.toast({ title: '취소했어' }); return; }
+    function report(err, title = '실패했어요') {
+        if (err?.name === 'AbortError') { Kit.toast({ title: '취소했어요' }); return; }
         console.error('[크랙 페인터]', err, err?.diag || '');
         const actions = [];
         if (err?.pane) actions.push({ label: '설정 열기', primary: true, onClick: () => Settings.open(err.pane) });
@@ -67,9 +67,9 @@ const Engine = (() => {
         ].join('\n');
         const w = Kit.window({ id: 'error-detail', cls: 'errors', title: '오류 자세히', sub: title });
         w.body.innerHTML = `<div class="errors-text scroll"><pre>${Kit.esc(text)}</pre></div>
-          <div class="errors-foot line"><span class="dim small fill">API 키는 들어 있지 않아.</span><button class="button is-primary" data-copy>복사</button></div>`;
+          <div class="errors-foot line"><span class="dim small fill">API 키는 들어 있지 않아요.</span><button class="button is-primary" data-copy>복사</button></div>`;
         w.body.querySelector('[data-copy]').addEventListener('click', async ev => {
-            try { await navigator.clipboard.writeText(text); ev.target.textContent = '복사했어'; } catch (_) { ev.target.textContent = '복사 실패'; }
+            try { await navigator.clipboard.writeText(text); ev.target.textContent = '복사했어요'; } catch (_) { ev.target.textContent = '복사하지 못했어요'; }
         });
     }
 
@@ -114,7 +114,7 @@ const Engine = (() => {
     async function analyze(markdown, opts = {}, signal) {
         const s = Prefs.get();
         const input = inputFor(markdown, opts);
-        if (!input.paragraphs.length) throw new Error('이 답변에서 문단을 찾지 못했어.');
+        if (!input.paragraphs.length) throw new Error('이 답변에서 문단을 찾지 못했어요.');
         const style = Prefs.styleFor('', s);
         if (s.analyzer.provider === 'none') {
             // 분석 AI 없이: 등록 인물만 넣은 빈 장면. 장면 태그는 스튜디오에서 직접 쓴다.
@@ -131,7 +131,7 @@ const Engine = (() => {
     /** 현재 스튜디오 프롬프트를 AI 수정 요청으로 다듬는다 (기존 인물·외형·스타일·문단 위치 유지). */
     async function refine(currentState, request, signal) {
         const s = Prefs.get();
-        if (s.analyzer.provider === 'none') throw Object.assign(new Error('장면 분석 AI가 꺼져 있어. 설정 → 연결에서 AI를 켜 줘.'), { pane: 'api' });
+        if (s.analyzer.provider === 'none') throw Object.assign(new Error('장면 분석 AI가 꺼져 있어요. 설정 → 연결에서 AI를 켜 주세요.'), { pane: 'api' });
         const roomId = Site.room();
         const { people, focus, chars } = castFor(roomId, s);
         const camera = cameraFor(roomId, s);
@@ -176,7 +176,7 @@ const Engine = (() => {
     // ── 생성 → 저장 → 채팅에 표시 ───────────────────────
     async function generate({ roomId, messageKey, markdown, state, model, gen, signal }) {
         const assembled = Compose.build(state, model);
-        if (!assembled.base && !assembled.chars.length) throw new Error('프롬프트가 비어 있어.');
+        if (!assembled.base && !assembled.chars.length) throw new Error('프롬프트가 비어 있어요.');
         const story = await Site.story();
         const { blob, seed } = await Nai.draw({ assembled, gen, apiKey: Prefs.keys().naiKey, seed: gen.seed, signal });
         const imageId = await Vault.saveImage(blob);
@@ -224,7 +224,7 @@ const Engine = (() => {
         if (s.analyzer.provider === 'deepseek' && !k.deepseekKey) need.push('DeepSeek 키');
         if (!need.length) return true;
         Settings.open('api');
-        Kit.toast({ title: '시작하려면 키가 필요해', body: `빠진 것: ${need.join(', ')}. 분석 AI 없이 쓰려면 '사용할 AI'를 '안 씀'으로 바꿔.`, timeout: 7000 });
+        Kit.toast({ title: '시작하려면 키가 필요해요', body: `빠진 것: ${need.join(', ')}. 분석 AI 없이 쓰려면 '사용할 AI'를 '안 씀'으로 바꾸세요.`, timeout: 7000 });
         return false;
     }
 
@@ -250,20 +250,20 @@ const Engine = (() => {
         if (!ready()) return;
         const roomId = Site.room();
         const messageKey = Site.keyOf(markdown);
-        if (running.has(messageKey)) { Kit.toast({ title: '이미 만들고 있어', body: '이 답변의 삽화를 생성 중이야.' }); return; }
+        if (running.has(messageKey)) { Kit.toast({ title: '이미 만들고 있어요', body: '이 답변의 삽화를 생성하는 중이에요.' }); return; }
         Disk.warm();
         const controller = begin(messageKey);
         Inline.markRunning(messageKey, true);
-        const t = Kit.toast({ title: '장면 분석 중', body: '어떤 순간을 그릴지 고르고 있어.', progress: true, actions: [{ label: '취소', onClick: () => controller.abort() }] });
+        const t = Kit.toast({ title: '장면 분석 중', body: '어떤 순간을 그릴지 고르고 있어요.', progress: true, actions: [{ label: '취소', onClick: () => controller.abort() }] });
         try {
             const state = await analyze(markdown, {}, controller.signal);
-            t.update({ title: '그리는 중', body: state.title || state.moment || 'NovelAI에 요청했어.' });
+            t.update({ title: '그리는 중', body: state.title || state.moment || 'NovelAI에 요청했어요.' });
             await generate({ roomId, messageKey, markdown, state, ...genPrefs(), signal: controller.signal });
             t.close();
             Kit.toast({ title: '삽화 완성', body: state.title || '', kind: 'ok' });
         } catch (err) {
             t.close();
-            report(err, '삽화를 만들지 못했어');
+            report(err, '삽화를 만들지 못했어요');
         } finally {
             running.delete(messageKey);
             Inline.markRunning(messageKey, false);
