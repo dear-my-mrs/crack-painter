@@ -175,7 +175,7 @@ const Engine = (() => {
 
     // ── 생성 → 저장 → 채팅에 표시 ───────────────────────
     async function generate({ roomId, messageKey, markdown, state, model, gen, signal }) {
-        const assembled = Compose.build(state, model);
+        const assembled = Compose.build(state, model, gen);
         if (!assembled.base && !assembled.chars.length) throw new Error('프롬프트가 비어 있어요.');
         const story = await Site.story();
         const { blob, seed } = await Nai.draw({ assembled, gen, apiKey: Prefs.keys().naiKey, seed: gen.seed, signal });
@@ -257,10 +257,22 @@ const Engine = (() => {
         const t = Kit.toast({ title: '장면 분석 중', body: '어떤 순간을 그릴지 고르고 있어요.', progress: true, actions: [{ label: '취소', onClick: () => controller.abort() }] });
         try {
             const state = await analyze(markdown, {}, controller.signal);
-            t.update({ title: '그리는 중', body: state.title || state.moment || 'NovelAI에 요청했어요.' });
-            await generate({ roomId, messageKey, markdown, state, ...genPrefs(), signal: controller.signal });
+            const gp = genPrefs();
+            const spec = Nai.formatGen(gp.gen, gp.model, { short: true });
+            t.update({ title: '그리는 중', body: `${state.title ? `${state.title} · ` : ''}${spec}` });
+            const { assembled } = await generate({ roomId, messageKey, markdown, state, ...gp, signal: controller.signal });
             t.close();
-            Kit.toast({ title: '삽화 완성', body: state.title || '', kind: 'ok' });
+            const b = assembled.budget;
+            const warns = [];
+            if (b.over) warns.push(`긍정 토큰 초과(${b.used}/${b.limit})`);
+            if (b.neg?.over) warns.push(`네거티브 토큰 초과(${b.neg.used}/${b.neg.limit})`);
+            if (b.syntaxErrors?.length) warns.push(`가중치(::) 문법 오류 ${b.syntaxErrors.length}건`);
+            Kit.toast({
+                title: warns.length ? '삽화 완성 (프롬프트 확인 필요)' : '삽화 완성',
+                body: [state.title, warns.length ? `⚠ ${warns.join(' · ')}` : ''].filter(Boolean).join(' — '),
+                kind: warns.length ? 'info' : 'ok',
+                timeout: warns.length ? 6500 : 3200
+            });
         } catch (err) {
             t.close();
             report(err, '삽화를 만들지 못했어요');
@@ -283,7 +295,8 @@ const Engine = (() => {
         try {
             const freshState = { ...copy(shown.state), style: Prefs.styleFor() };
             const gp = genPrefs();
-            await generate({ roomId, messageKey, markdown: Site.byKey(messageKey), state: freshState, model: gp.model, gen: { ...shown.gen, seed: '' }, signal: controller.signal });
+            const useModel = shown.model && Models.ALL[shown.model] ? shown.model : gp.model;
+            await generate({ roomId, messageKey, markdown: Site.byKey(messageKey), state: freshState, model: useModel, gen: { ...gp.gen, ...(shown.gen || {}), seed: '' }, signal: controller.signal });
         } catch (err) {
             report(err, '리롤 실패');
         } finally {

@@ -134,6 +134,15 @@ const Inline = (() => {
         else if (Engine.ready()) Studio.open(reply.markdown);
     }, true);
 
+    function quickTooltip() {
+        const p = Prefs.get();
+        const roomId = Site.room();
+        const r = roomId ? (p.rooms?.[roomId] || {}) : {};
+        const cam = r.camera && r.camera !== 'default' ? r.camera : (p.scene.camera || 'pov');
+        const camLabel = { observer: '3인칭', pov: 'POV', free: '자유' }[cam] || 'POV';
+        return `바로 삽화 생성 (${Nai.formatGen(p.gen, p.model, { short: true })} · ${camLabel})`;
+    }
+
     function addButtons(footer, key) {
         let slot = footer.children[0];
         if (!slot) {
@@ -141,9 +150,15 @@ const Inline = (() => {
             slot.className = 'flex items-center space-x-3';
             footer.prepend(slot);
         }
-        if (!slot.querySelector('.kp-studio')) slot.prepend(messageButton('studio', '삽화 스튜디오', icon.art), messageButton('quick', '바로 삽화 생성', icon.bolt));
+        const qTitle = quickTooltip();
+        if (!slot.querySelector('.kp-studio')) slot.prepend(messageButton('studio', '삽화 스튜디오', icon.art), messageButton('quick', qTitle, icon.bolt));
         for (const b of slot.querySelectorAll('.kp-msg-btn')) b.dataset.key = key;
-        slot.querySelector('.kp-quick')?.classList.toggle('kp-run', Engine.running.has(key));
+        const qBtn = slot.querySelector('.kp-quick');
+        if (qBtn) {
+            qBtn.title = qTitle;
+            qBtn.setAttribute('aria-label', qTitle);
+            qBtn.classList.toggle('kp-run', Engine.running.has(key));
+        }
     }
 
     // ── 오른쪽 메뉴: "상황 이미지 보기" 줄을 본떠 두 줄을 붙인다 ─────────
@@ -249,6 +264,7 @@ const Inline = (() => {
         }).observe(document.body, { childList: true, subtree: true });
         soon();
         setInterval(scan, 4000);
+        Prefs.subscribe(what => { if (what === 'settings') soon(); });
         Import2.run().then(n => { if (n) soon(); });
         try {
             GM_registerMenuCommand?.('설정 열기', () => Settings.open());

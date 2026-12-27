@@ -149,16 +149,81 @@ const Tags = (() => {
         return out.replace(/\s*,\s*(,\s*)+/g, ', ').replace(/^[\s,]+|[\s,]+$/g, '').replace(/ {2,}/g, ' ');
     }
 
-    /** T5 토큰 수 어림값 (쉼표 조각마다 단어 수 × 1.3 + 구분자 1). */
+    // T5 Unigram 단어 길이별 평균 서브워드 수 (nai_build.py EstimateCounter 기준)
+    const WORD_MEAN = [0.6, 1, 1, 1.2, 1.25, 1.4, 1.67, 1.75, 1.85, 2.2, 2.35, 2.75, 3.0, 3.6, 4.0];
+
+    /** NAI T5 토큰 수 어림값. 서버가 파싱 후 걷어내는 가중치(N::…::)와 괄호({}[])는 토큰에서 제외한다. */
     function tokens(text) {
-        let total = 0;
-        for (const raw of String(text || '').trim().split(',')) {
-            const p = raw.trim();
-            if (!p) continue;
-            const words = p.split(/[\s_\-()[\]{}:.|]+/).filter(Boolean).length;
-            total += Math.max(1, Math.round(words * 1.3)) + 1;
+        const raw = String(text ?? '').trim();
+        if (!raw) return 0;
+        const stripped = raw
+            .replace(/[\[\]{}]/g, '')
+            .replace(/-?\d+(?:\.\d+)?::/g, ' ')
+            .replace(/::/g, ' ')
+            .trim();
+        if (!stripped) return 0;
+        let total = 1.0;
+        for (const w of stripped.split(/\s+/)) {
+            if (!w) continue;
+            const core = w.replace(/[^A-Za-z]/g, '');
+            const len = core.length;
+            const base = len < WORD_MEAN.length ? WORD_MEAN[len] : 4.0 + 0.3 * (len - 14);
+            total += base + (w.length - len);
         }
-        return total;
+        return Math.ceil(total * 1.08);
+    }
+
+    /** NAI 가중치(N::…::) 문법 검사: .::, -::, :::, 중첩, 여는/닫는 짝 불일치, 숫자 붙은 닫기 감지. */
+    function lintWeights(input) {
+        const text = String(input ?? '');
+        if (!text.includes('::')) return [];
+        const issues = [];
+        const snippet = (at, len = 2) => text.slice(Math.max(0, at - 16), Math.min(text.length, at + len + 10)).replace(/\s+/g, ' ').trim();
+        if (text.includes(':::')) issues.push(`':::' 연속 콜론이 있어요`);
+        let open = false;
+        let openedNum = '';
+        const re = /::/g;
+        let m;
+        while ((m = re.exec(text)) !== null) {
+            const j = m.index;
+            let k = j;
+            while (k > 0 && /[0-9.\-]/.test(text[k - 1])) k -= 1;
+            const num = text.slice(k, j);
+            if (num) {
+                if (num.endsWith('.')) {
+                    issues.push(`마침표 바로 뒤에 '::'가 붙어 닫히지 않아요 (${snippet(j)})`);
+                    if (open) open = false;
+                    continue;
+                }
+                if (num.endsWith('-')) {
+                    issues.push(`하이픈 바로 뒤에 '::'가 붙어 있어요 (${snippet(j)})`);
+                    if (open) open = false;
+                    continue;
+                }
+                if (!/^-?\d+(?:\.\d+)?$/.test(num)) {
+                    issues.push(`깨진 가중치 표기예요 (${snippet(k)})`);
+                    continue;
+                }
+                const prev = k > 0 ? text[k - 1] : '';
+                if (prev && !/[\s,({[\]]/.test(prev)) {
+                    issues.push(open
+                        ? `숫자로 끝나는 말 뒤에 닫는 '::'가 붙어 있어요 · 앞에 공백을 띄워 주세요 (${snippet(k)})`
+                        : `가중치 '${num}::' 앞에 쉼표나 공백이 없어요 (${snippet(k)})`);
+                    if (open) open = false;
+                    continue;
+                }
+                if (open) issues.push(`가중치 '${openedNum}::' 안에서 '${num}::'가 겹쳐 열렸어요 (${snippet(k)})`);
+                open = true;
+                openedNum = num;
+            } else if (!open) {
+                issues.push(`여는 'N::' 없이 닫는 '::'만 있어요 (${snippet(j)})`);
+            } else {
+                open = false;
+                openedNum = '';
+            }
+        }
+        if (open) issues.push(`열린 가중치 '${openedNum}::'가 끝까지 닫히지 않았어요`);
+        return issues;
     }
 
     /** 값이 무엇이든 태그 문자열 하나로 (배열·객체는 펼쳐서). */
@@ -169,5 +234,5 @@ const Tags = (() => {
         return String(v).trim();
     }
 
-    return { split, join, key, unique, kind, isFrame, countAsSubject, subjectOf, countLabel, dropNames, tokens, text };
+    return { split, join, key, unique, kind, isFrame, countAsSubject, subjectOf, countLabel, dropNames, tokens, lintWeights, text };
 })();

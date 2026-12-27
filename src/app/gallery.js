@@ -100,7 +100,7 @@ const Gallery = (() => {
         const { shot } = it;
         const here = it.roomId === Site.room();
         const away = here ? '' : ' disabled title="그 채팅방에서 열어야 해요"';
-        const size = Nai.SIZES[shot.gen?.size] || Nai.SIZES.portrait;
+        const fullSpec = Nai.formatGen(shot.gen, shot.model, { short: false });
         g.win.title(it.title || '장면', `${g.view + 1} / ${g.items.length}`);
         g.win.body.innerHTML = `
           <div class="look">
@@ -114,7 +114,8 @@ const Gallery = (() => {
               <div class="caption">정보</div>
               <div class="card">
                 <div class="cell"><span class="cell-label"><b>${esc(it.title || '제목 없음')}</b><small>${esc(it.roomName)} · ${day(shot.createdAt)} ${clock(shot.createdAt)}</small></span></div>
-                <div class="cell"><span class="cell-label dim small">${esc(Models.get(shot.model).label)} · ${size.w}×${size.h} · 시드 ${esc(shot.seed)}</span></div>
+                <div class="cell"><span class="cell-label"><small>${esc(fullSpec)}</small></span></div>
+                <div class="cell"><span class="cell-label"><small class="is-mono">시드 ${esc(shot.seed)}</small></span><button class="button is-ghost is-mini" data-do="copy-seed">${icon.copy}시드 복사</button></div>
               </div>
               <div class="line" style="margin:12px 0 0;flex-wrap:wrap">
                 <button class="button" data-do="save">${icon.save}저장</button>
@@ -155,6 +156,9 @@ const Gallery = (() => {
             }
             case 'copy':
                 try { await navigator.clipboard.writeText(promptText(it.shot.sent)); Kit.toast({ title: '프롬프트를 복사했어요', kind: 'ok' }); } catch (_) { Kit.toast({ title: '복사하지 못했어요', kind: 'err' }); }
+                break;
+            case 'copy-seed':
+                try { await navigator.clipboard.writeText(String(it?.shot?.seed ?? '')); Kit.toast({ title: `시드 ${it.shot.seed} 복사했어요`, kind: 'ok' }); } catch (_) { Kit.toast({ title: '복사하지 못했어요', kind: 'err' }); }
                 break;
             case 'goto': {
                 const md = it && answerOnScreen(it);

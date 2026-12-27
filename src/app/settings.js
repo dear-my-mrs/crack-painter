@@ -105,6 +105,71 @@ const Settings = (() => {
         draw();
     }
 
+    function styleLintHtml(posText, negText) {
+        const items = [
+            ...Tags.lintWeights(posText).map(m => `[포지티브] ${m}`),
+            ...Tags.lintWeights(negText).map(m => `[네거티브] ${m}`)
+        ];
+        if (!items.length) return '';
+        return `<div class="hints">${items.map(t => `<div class="hint is-error">${icon.warn}<span class="fill">가중치(::) 문법 · ${esc(t)}</span></div>`).join('')}</div>`;
+    }
+
+    function refreshStyleTokens() {
+        if (!win || pane !== 'style') return;
+        const p = Prefs.get();
+        const m = Models.get(p.model);
+        const posVal = win.el.querySelector('[data-k="style.pos"]')?.value ?? p.style.pos;
+        const negVal = win.el.querySelector('[data-k="style.neg"]')?.value ?? p.style.neg;
+        const posTok = Tags.tokens(posVal);
+        const negTok = Tags.tokens(negVal);
+        const ucId = Nai.ucPick(m.id, p.gen.ucPreset);
+        const fullNegTok = Tags.tokens(Nai.negative(negVal, m.id, p.gen.ucPreset));
+        const warnAt = Math.floor(m.budget * 0.9);
+        const posBadge = win.el.querySelector('[data-style-pos-tok]');
+        if (posBadge) {
+            posBadge.textContent = `${posTok} / ${m.budget} 토큰 (${m.label})`;
+            posBadge.classList.toggle('is-danger', posTok > m.budget);
+            posBadge.classList.toggle('is-warn', posTok <= m.budget && posTok >= warnAt);
+        }
+        const negBadge = win.el.querySelector('[data-style-neg-tok]');
+        if (negBadge) {
+            negBadge.textContent = `기본 ${negTok} · ${Nai.UC_NAMES[ucId]} 합산 ${fullNegTok} / ${m.budget} 토큰`;
+            negBadge.classList.toggle('is-danger', fullNegTok > m.budget);
+            negBadge.classList.toggle('is-warn', fullNegTok <= m.budget && fullNegTok >= warnAt);
+        }
+        const lintBox = win.el.querySelector('[data-style-lint]');
+        if (lintBox) lintBox.innerHTML = styleLintHtml(posVal, negVal);
+    }
+
+    function refreshPersonTokens() {
+        if (!win || pane !== 'chars' || !person) return;
+        const p = Prefs.get();
+        const cur = p.characters.find(x => x.id === person);
+        if (!cur) return;
+        const m = Models.get(p.model);
+        const lookVal = win.el.querySelector('[data-c="look"]')?.value ?? cur.look;
+        const outfitVal = win.el.querySelector('[data-c="outfit"]')?.value ?? cur.outfit;
+        const ucVal = win.el.querySelector('[data-c="uc"]')?.value ?? cur.uc;
+        const lookTok = Tags.tokens(lookVal);
+        const outfitTok = Tags.tokens(outfitVal);
+        const totalTok = Tags.tokens(Tags.join([lookVal, outfitVal]));
+        const ucTok = Tags.tokens(ucVal);
+        const warnAt = Math.floor(m.budget * 0.9);
+        const set = (sel, txt, over = false, near = false) => {
+            const el = win.el.querySelector(sel);
+            if (!el) return;
+            el.textContent = txt;
+            el.classList.toggle('is-danger', over);
+            el.classList.toggle('is-warn', !over && near);
+        };
+        set('[data-person-total-tok]', `외형+의상 ${totalTok} / ${m.budget} 토큰`, totalTok > m.budget, totalTok >= warnAt);
+        set('[data-person-look-tok]', `${lookTok} 토큰`);
+        set('[data-person-outfit-tok]', `${outfitTok} 토큰`);
+        set('[data-person-uc-tok]', `${ucTok} 토큰`, ucTok > m.budget, ucTok >= warnAt);
+        const box = win.el.querySelector('[data-stray]');
+        if (box) box.innerHTML = strayHtml({ look: lookVal, outfit: outfitVal, uc: ucVal });
+    }
+
     function draw() {
         if (!win) return;
         for (const b of win.el.querySelectorAll('.settings-nav button')) { const on = b.dataset.pane === pane; b.classList.toggle('is-on', on); b.setAttribute('aria-current', on ? 'page' : 'false'); }
@@ -114,6 +179,8 @@ const Settings = (() => {
         box.innerHTML = { api: apiPane, style: stylePane, chars: charsPane, room: roomPane, gen: genPane, storage: storagePane }[pane]();
         box.scrollTop = y;
         box.querySelectorAll('textarea').forEach(grow);
+        if (pane === 'style') refreshStyleTokens();
+        if (pane === 'chars' && person) refreshPersonTokens();
         if (pane === 'storage') fillStorage();
     }
 
@@ -201,7 +268,7 @@ const Settings = (() => {
                <div class="card">${row('사용할 스타일', '이 스토리에서만 이 프리셋을 써요. 다른 스토리에는 영향이 없어요.', `<select class="dropdown" data-story-style style="width:auto">${Kit.options(storyChoices, storyPresetId)}</select>`)}</div>`
             : '';
         const presets = p.presets.length
-            ? p.presets.map(x => `<div class="cell"><span class="cell-label"><b>${esc(x.name)}${storyPresetId === x.id ? ' <span class="tag is-blue">이 스토리</span>' : ''}</b><small class="is-mono">${esc(x.pos.slice(0, 90) || '(포지티브 없음)')}</small></span>
+            ? p.presets.map(x => `<div class="cell"><span class="cell-label"><b>${esc(x.name)} <span class="tag">${Tags.tokens(x.pos)} 토큰</span>${storyPresetId === x.id ? ' <span class="tag is-blue">이 스토리</span>' : ''}</b><small class="is-mono">${esc(x.pos.slice(0, 90) || '(포지티브 없음)')}</small></span>
                 <button class="button" data-do="preset-apply" data-id="${esc(x.id)}">적용</button>
                 <button class="button is-ghost is-mini" data-do="preset-overwrite" data-id="${esc(x.id)}" title="지금 기본 스타일 내용으로 이 프리셋 덮어쓰기">덮어쓰기</button>
                 <button class="iconbutton is-small" data-do="preset-del" data-id="${esc(x.id)}" title="삭제">${icon.bin}</button></div>`).join('')
@@ -213,9 +280,10 @@ const Settings = (() => {
             <button class="button is-ghost is-mini is-danger" data-do="style-clear">비우기</button>
           </div>
           <div class="card">
-            <div class="cell is-col"><span>포지티브 · 작가 · 화풍 · 퀄리티</span><textarea class="textarea is-mono" data-k="style.pos" spellcheck="false" placeholder="artist:이름, 0.8::artist:다른작가::, painterly, …">${v(p.style.pos)}</textarea></div>
-            <div class="cell is-col"><span>네거티브</span><textarea class="textarea is-mono is-short" data-k="style.neg" spellcheck="false" placeholder="lowres, bad anatomy, …">${v(p.style.neg)}</textarea></div>
+            <div class="cell is-col"><div class="line"><span class="fill">포지티브 · 작가 · 화풍 · 퀄리티</span><span class="tag" data-style-pos-tok></span></div><textarea class="textarea is-mono" data-k="style.pos" spellcheck="false" placeholder="artist:이름, 0.8::artist:다른작가::, painterly, …">${v(p.style.pos)}</textarea></div>
+            <div class="cell is-col"><div class="line"><span class="fill">네거티브</span><span class="tag" data-style-neg-tok></span></div><textarea class="textarea is-mono is-short" data-k="style.neg" spellcheck="false" placeholder="lowres, bad anatomy, …">${v(p.style.neg)}</textarea></div>
           </div>
+          <div data-style-lint></div>
           <p class="aside">여기서 바꾸면 열려 있는 스튜디오와 다음 리롤·생성에 바로 적용돼요.</p>
           <div class="caption"><span>프리셋</span><span class="fill"></span><button class="button" data-do="preset-new">${icon.add}지금 스타일로 추가</button></div>
           <div class="card">${presets}</div>`;
@@ -224,9 +292,19 @@ const Settings = (() => {
     // ── 캐릭터 ─────────────────────────────────────────
     function strayHtml(c) {
         const stray = Tags.split(Tags.join([c.look, c.outfit])).filter(Tags.isFrame);
-        return stray.length
-            ? `<div class="hints"><div class="hint is-warn">${icon.warn}<span class="fill">작가·화풍 태그가 섞여 있어요: <code>${esc(stray.join(', '))}</code><br>그림 전체에 걸리는 태그라 캐릭터 칸이 아니라 베이스에 있어야 해요.</span><button class="button" data-do="person-lift">스타일로 옮기기</button></div></div>`
-            : '';
+        const syntax = [
+            ...Tags.lintWeights(c.look).map(m => `[외형] ${m}`),
+            ...Tags.lintWeights(c.outfit).map(m => `[기본 의상] ${m}`),
+            ...Tags.lintWeights(c.uc).map(m => `[UC] ${m}`)
+        ];
+        const blocks = [];
+        for (const msg of syntax) {
+            blocks.push(`<div class="hint is-error">${icon.warn}<span class="fill">가중치(::) 문법 · ${esc(msg)}</span></div>`);
+        }
+        if (stray.length) {
+            blocks.push(`<div class="hint is-warn">${icon.warn}<span class="fill">작가·화풍 태그가 섞여 있어요: <code>${esc(stray.join(', '))}</code><br>그림 전체에 걸리는 태그라 캐릭터 칸이 아니라 베이스에 있어야 해요.</span><button class="button" data-do="person-lift">스타일로 옮기기</button></div>`);
+        }
+        return blocks.length ? `<div class="hints">${blocks.join('')}</div>` : '';
     }
 
     function visibleChars(p, roomId, inRoom) {
@@ -267,13 +345,17 @@ const Settings = (() => {
           </div>` : '';
 
         const list = shown.length
-            ? `<div class="card people">${shown.map(({ c, idx, on }) => `
+            ? `<div class="card people">${shown.map(({ c, on }) => {
+                const joined = Tags.join([c.look, c.outfit]);
+                const tok = Tags.tokens(joined);
+                const badWeight = Tags.lintWeights(c.look).length || Tags.lintWeights(c.outfit).length || Tags.lintWeights(c.uc).length;
+                return `
                 <div class="person-row">
                   <button class="person-open" data-person="${esc(c.id)}">
                     <span class="avatar">${esc((c.name || '?').slice(0, 1))}</span>
                     <span class="who">
-                      <b>${esc(c.name || '(이름 없음)')}${c.aliases?.length ? `<span class="dim small">${esc(c.aliases.join(', '))}</span>` : ''}</b>
-                      <small class="is-mono">${esc(Tags.join([c.look, c.outfit]).slice(0, 90) || '외형 없음')}</small>
+                      <b>${esc(c.name || '(이름 없음)')}${c.aliases?.length ? `<span class="dim small">${esc(c.aliases.join(', '))}</span>` : ''}<span class="tag">${tok} 토큰</span>${badWeight ? '<span class="tag is-danger">:: 문법 오류</span>' : ''}</b>
+                      <small class="is-mono">${esc(joined.slice(0, 90) || '외형 없음')}</small>
                     </span>
                   </button>
                   <div class="person-acts">
@@ -282,7 +364,8 @@ const Settings = (() => {
                     <button class="iconbutton is-small" data-do="row-del" data-id="${esc(c.id)}" title="삭제">${icon.bin}</button>
                     ${roomId ? Kit.toggle(`room-${c.id}`, on) : ''}
                   </div>
-                </div>`).join('')}</div>`
+                </div>`;
+            }).join('')}</div>`
             : `<div class="card"><div class="cell"><span class="cell-label dim">${p.characters.length ? '검색 조건에 맞는 인물이 없어요.' : '아직 없어요. 「새 인물」이나 「붙여넣기」, 「JSON 불러오기」로 바로 추가해 보세요.'}</span></div></div>`;
 
         return `
@@ -315,11 +398,11 @@ const Settings = (() => {
             ${row('별칭', '쉼표로 구분 · 성만, 애칭 등', `<input class="input" data-c="aliases" value="${v(c.aliases.join(', '))}" style="max-width:260px">`)}
             ${roomId ? row('이 채팅방에서 사용', '같은 스토리의 다음 채팅방에서도 유지돼요', Kit.toggle('person-room', inRoom)) : ''}
           </div>
-          <div class="caption"><span>캐릭터 프롬프트</span><span class="layer-hint">${icon.person}char_captions</span></div>
+          <div class="caption"><span>캐릭터 프롬프트</span><span class="layer-hint">${icon.person}char_captions</span><span class="fill"></span><span class="tag" data-person-total-tok></span></div>
           <div class="card">
-            <div class="cell is-col"><span>외형 · 성별, 머리, 눈, 체형</span><textarea class="textarea is-mono" data-c="look" spellcheck="false" placeholder="girl, long black hair, red eyes, slender">${v(c.look)}</textarea></div>
-            <div class="cell is-col"><span>기본 의상 · 장면에서 갈아입으면 AI가 바꿔요</span><textarea class="textarea is-mono is-short" data-c="outfit" spellcheck="false" placeholder="white shirt, black skirt">${v(c.outfit)}</textarea></div>
-            <div class="cell is-col"><span>이 인물만의 UC</span><input class="input is-mono" data-c="uc" spellcheck="false" value="${v(c.uc)}"></div>
+            <div class="cell is-col"><div class="line"><span class="fill">외형 · 성별, 머리, 눈, 체형</span><span class="tag" data-person-look-tok></span></div><textarea class="textarea is-mono" data-c="look" spellcheck="false" placeholder="girl, long black hair, red eyes, slender">${v(c.look)}</textarea></div>
+            <div class="cell is-col"><div class="line"><span class="fill">기본 의상 · 장면에서 갈아입으면 AI가 바꿔요</span><span class="tag" data-person-outfit-tok></span></div><textarea class="textarea is-mono is-short" data-c="outfit" spellcheck="false" placeholder="white shirt, black skirt">${v(c.outfit)}</textarea></div>
+            <div class="cell is-col"><div class="line"><span class="fill">이 인물만의 UC</span><span class="tag" data-person-uc-tok></span></div><input class="input is-mono" data-c="uc" spellcheck="false" value="${v(c.uc)}"></div>
           </div>
           <p class="aside">입력하는 대로 자동 저장돼요. 오른쪽 위에 '저장됨'이 뜨면 끝난 거예요.</p>
           <div data-stray>${strayHtml(c)}</div>`;
@@ -348,7 +431,7 @@ const Settings = (() => {
           <div class="card">${cast}</div>
           <div class="caption">인원</div>
           <div class="card">
-            ${row('그릴 인원', `기본값: ${esc(peopleName)}`, Kit.seg('room-people', [['default', '기본값'], ['auto', '자동'], ['1', '1명'], ['2', '최대 2명']], String(r.people || 'default')))}
+            ${row('그릴 인원', `기본값: ${esc(peopleName)}`, Kit.seg('room-people', [['default', '기본값'], ['auto', '자동'], ['1', '1명'], ['2', '최대 2명'], ['3', '최대 3명']], String(r.people || 'default')))}
             ${row('꼭 그릴 인물', '인원을 1명으로 하면 이 인물을 그려요 · 자동이면 AI가 장면의 중심 인물을 골라요', `<select class="dropdown" data-room="focus" style="width:auto">${Kit.options(focusChoices, r.focus || '')}</select>`)}
             ${row('카메라', `기본값: ${esc(camName)}`, Kit.seg('room-camera', [['default', '기본값'], ['observer', '3인칭'], ['pov', 'POV'], ['free', '자유']], String(r.camera || 'default')))}
           </div>
@@ -376,7 +459,7 @@ const Settings = (() => {
           </div>
           <div class="caption">모델</div>
           <div class="card">
-            ${row('NovelAI 모델', isV5 ? 'V5: 캐릭터 칸이 베이스 예산과 따로 · 최대 22명' : 'V4.5: 베이스+캐릭터 합산 512토큰 · 최대 6명', select('model', Models.list().map(m => [m.id, m.label]), p.model))}
+            ${row('NovelAI 모델', isV5 ? `V5: 긍정·네거티브 각 ${Models.get(p.model).budget}토큰 · 최대 22명` : 'V4.5: 긍정·네거티브 각 512토큰 · 최대 6명', select('model', Models.list().map(m => [m.id, m.label]), p.model))}
             ${row('크기', '', Kit.seg('size', Object.entries(Nai.SIZES).map(([k, x]) => [k, `${x.label} ${x.w}×${x.h}`]), g.size))}
           </div>
           <div class="caption">품질</div>
@@ -820,11 +903,7 @@ const Settings = (() => {
 
     function savePersonField(field, value) {
         editPerson(c => { c[field] = field === 'aliases' ? value.split(',').map(a => a.trim()).filter(Boolean) : value; });
-        if (field === 'look' || field === 'outfit') {
-            const box = win?.el.querySelector('[data-stray]');
-            const cur = Prefs.get().characters.find(x => x.id === person);
-            if (box && cur) box.innerHTML = strayHtml(cur);
-        }
+        if (field === 'look' || field === 'outfit' || field === 'uc') refreshPersonTokens();
     }
 
     function wire(el) {
@@ -854,9 +933,11 @@ const Settings = (() => {
                 scheduleSave(`secret:${d.secret}`, () => saveKey(d.secret, t.value), 350);
             } else if (d.c) {
                 const val = t.value;
+                if (d.c === 'look' || d.c === 'outfit' || d.c === 'uc') refreshPersonTokens();
                 scheduleSave(`c:${person}:${d.c}`, () => savePersonField(d.c, val));
             } else if (d.k && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT')) {
                 const val = 'num' in d ? Number(t.value) : t.value;
+                if (d.k.startsWith('style.')) refreshStyleTokens();
                 scheduleSave(`k:${d.k}`, () => Prefs.edit(p => assign(p, d.k, val)));
             } else if (d.room && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT')) {
                 const val = t.value;
@@ -971,11 +1052,9 @@ const Settings = (() => {
         if (!key) { box.innerHTML = '<b class="bad-text">토큰이 없어요</b>'; return; }
         box.innerHTML = '<small>확인 중…</small>';
         try {
-            const sub = await Http.send({ url: 'https://image.novelai.net/user/subscription', headers: { Authorization: `Bearer ${key}` }, timeout: 20000 });
-            const tier = ['Paper', 'Tablet', 'Scroll', 'Opus'][sub?.tier] || `Tier ${sub?.tier}`;
-            const left = sub?.trainingStepsLeft || {};
-            const anlas = (left.fixedTrainingStepsLeft || 0) + (left.purchasedTrainingSteps || 0);
-            box.innerHTML = `<b class="ok-text">연결됨</b><small>${esc(tier)} · Anlas ${anlas.toLocaleString()}${sub?.active === false ? ' · 구독 비활성' : ''}</small>`;
+            const sub = await Nai.subscription(key);
+            box.innerHTML = `<b class="ok-text">연결됨</b><small>${esc(sub.tierName)} · Anlas ${sub.anlas.toLocaleString()}${!sub.active ? ' · 구독 비활성' : ''}</small>`;
+            Studio.refreshAnlas?.(false);
         } catch (e) {
             box.innerHTML = `<b class="bad-text">실패</b><small>${esc(e.message)}</small>`;
         }

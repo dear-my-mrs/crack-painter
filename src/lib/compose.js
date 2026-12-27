@@ -63,22 +63,47 @@ const Compose = (() => {
 
     const notFrameOrCount = t => !['style', 'quality', 'count'].includes(T.kind(t));
 
+    const V45_QUALITY_TEXT = 'very aesthetic, masterpiece, no text';
+
+    function qualitySuffixOf(m, gen) {
+        if (!gen) return '';
+        if (m.family === 'v5') {
+            const tbl = typeof Nai !== 'undefined' ? Nai.V5_QUALITY : { none: '', light: 'very aesthetic, amazing quality, no text', standard: V45_QUALITY_TEXT };
+            return tbl[gen.qualityV5] ?? tbl.standard;
+        }
+        return gen.qualityV45 !== false ? V45_QUALITY_TEXT : '';
+    }
+
     /**
      * state = { style:{pos,neg}, scene:{tags,caption,count}, chars:[{id,name,aliases,look,action,caption,uc,position,enabled,source}], neg }
-     * → { model, family, base, baseNeg, count, chars:[{id,name,prompt,uc,center,tokens}], budget, notes }
+     * gen (선택): 현재 생성 옵션(퀄리티 태그·UC 프리셋까지 합산한 실제 전송 토큰 계산용)
+     * → { model, family, base, baseNeg, count, chars:[{id,name,prompt,uc,center,tokens,ucTokens}], budget, notes }
      */
-    function build(state, modelId) {
+    function build(state, modelId, gen = null) {
         const m = Models.get(modelId);
         const v5 = m.family === 'v5';
         const st = state || {};
         const style = st.style || {};
         const scene = st.scene || {};
         const notes = [];
-        const names = allNames(st.chars);
+        const syntaxErrors = [];
+        const checkSyntax = (where, raw) => {
+            for (const msg of T.lintWeights(raw)) {
+                syntaxErrors.push({ where, message: msg });
+                notes.push({ level: 'error', critical: true, text: `가중치(::) 문법 · [${where}] ${msg}` });
+            }
+        };
 
+        checkSyntax('스타일', style.pos);
+        checkSyntax('장면 태그', scene.tags);
+        if (v5) checkSyntax('장면 문장', scene.caption);
+        checkSyntax('기본 네거티브', style.neg);
+        checkSyntax('장면 네거티브', st.neg);
+
+        const names = allNames(st.chars);
         const active = (st.chars || []).filter(c => c && c.enabled !== false);
         if (active.length > m.maxChars) {
-            notes.push({ level: 'warn', text: `${m.label}는 캐릭터 칸이 최대 ${m.maxChars}개라서 ${active.length - m.maxChars}명은 빠졌어요.` });
+            notes.push({ level: 'warn', critical: true, text: `${m.label}는 캐릭터 칸이 최대 ${m.maxChars}개라서 ${active.length - m.maxChars}명은 빠졌어요.` });
         }
         const slots = active.slice(0, m.maxChars);
 
@@ -87,6 +112,11 @@ const Compose = (() => {
         const chars = [];
         slots.forEach((c, i) => {
             const label = c.name || `인물 ${i + 1}`;
+            checkSyntax(`${label} 외형`, c.look);
+            checkSyntax(`${label} 행동`, c.action);
+            if (v5) checkSyntax(`${label} 문장`, c.caption);
+            checkSyntax(`${label} UC`, c.uc);
+
             const { keep, lifted } = sortLook(c.look);
             if (lifted.length) {
                 liftedStyle.push(...lifted);
@@ -96,14 +126,16 @@ const Compose = (() => {
             const sentence = v5 ? T.dropNames(c.caption, names).trim() : '';
             const prompt = T.join(T.unique([...keep, ...action, ...(sentence ? [sentence] : [])]));
             if (!prompt) return;
+            const uc = T.join(T.unique(T.split(c.uc)));
             subjects.push(T.subjectOf(T.join(keep)));
             chars.push({
                 id: c.id || `c${i}`,
                 name: label,
                 prompt,
-                uc: T.join(T.unique(T.split(c.uc))),
+                uc,
                 center: center(c.position, i, slots.length, m.grid),
-                tokens: T.tokens(prompt)
+                tokens: T.tokens(prompt),
+                ucTokens: T.tokens(uc)
             });
         });
 
@@ -120,28 +152,94 @@ const Compose = (() => {
         let count = String(scene.count || '').trim();
         if (!count && chars.length) count = chars.length === 1 ? `${T.countLabel(subjects)}, solo` : T.countLabel(subjects);
 
-        const styleTags = T.unique([...T.split(style.pos), ...liftedStyle]);
-        const baseTags = T.unique([...styleTags, ...T.split(count), ...sceneTags]);
-        const base = T.join([...baseTags, ...(sceneSentence ? [sceneSentence] : [])]);
-        const baseNeg = T.join(T.unique([...T.split(style.neg), ...T.split(st.neg)]));
+        // 사용자가 직접 작성한 기본 스타일(style.pos) 내 의도적 중복 강조는 보존하고, 끌어올린 태그·장면 태그만 중복 제거
+        const userStyleTags = T.split(style.pos);
+        const seenStyle = new Set(userStyleTags.map(T.key).filter(Boolean));
+        const extraLifted = [];
+        for (const t of liftedStyle) {
+            const k = T.key(t);
+            if (k && !seenStyle.has(k)) { seenStyle.add(k); extraLifted.push(t); }
+        }
+        const styleTags = [...userStyleTags, ...extraLifted];
 
+        const countTags = T.unique(T.split(count));
+        const seenBase = new Set([...seenStyle, ...countTags.map(T.key).filter(Boolean)]);
+        const dedupSceneTags = [];
+        for (const t of sceneTags) {
+            const k = T.key(t);
+            if (k && !seenBase.has(k)) { seenBase.add(k); dedupSceneTags.push(t); }
+        }
+        const baseTags = [...styleTags, ...countTags, ...dedupSceneTags];
+        const base = T.join([...baseTags, ...(sceneSentence ? [sceneSentence] : [])]);
+
+        const userNegTags = T.split(style.neg);
+        const seenNeg = new Set(userNegTags.map(T.key).filter(Boolean));
+        const extraNeg = [];
+        for (const t of T.split(st.neg)) {
+            const k = T.key(t);
+            if (k && !seenNeg.has(k)) { seenNeg.add(k); extraNeg.push(t); }
+        }
+        const baseNeg = T.join([...userNegTags, ...extraNeg]);
+
+        const qualityText = qualitySuffixOf(m, gen);
+        const qualityTokens = T.tokens(qualityText);
         const baseTokens = T.tokens(base);
         const charTokens = chars.reduce((sum, c) => sum + c.tokens, 0);
-        const used = m.shared ? baseTokens + charTokens : baseTokens;
+        // V4.5와 V5 모두 T5 컨텍스트 한도 안에서 베이스(+퀄리티)와 캐릭터 칸을 함께 쓴다
+        const used = baseTokens + qualityTokens + charTokens;
+        const warnAt = Math.floor(m.budget * 0.9);
+        const over = used > m.budget;
+        const near = !over && used >= warnAt;
+
+        const fullBaseNeg = (gen && typeof Nai !== 'undefined') ? Nai.negative(baseNeg, m.id, gen.ucPreset) : baseNeg;
+        const negUserTokens = T.tokens(baseNeg);
+        const negFullBaseTokens = T.tokens(fullBaseNeg);
+        const negPresetTokens = Math.max(0, negFullBaseTokens - negUserTokens);
+        const negCharTokens = chars.reduce((sum, c) => sum + c.ucTokens, 0);
+        const negUsed = negFullBaseTokens + negCharTokens;
+        const negOver = negUsed > m.budget;
+        const negNear = !negOver && negUsed >= warnAt;
+
         const budget = {
-            shared: m.shared, limit: m.budget, used, base: baseTokens, chars: charTokens, over: used > m.budget,
+            shared: m.shared,
+            limit: m.budget,
+            warnAt,
+            used,
+            base: baseTokens,
+            quality: qualityTokens,
+            chars: charTokens,
+            over,
+            near,
+            neg: {
+                used: negUsed,
+                limit: m.budget,
+                base: negUserTokens,
+                preset: negPresetTokens,
+                fullBase: negFullBaseTokens,
+                chars: negCharTokens,
+                over: negOver,
+                near: negNear
+            },
+            syntaxErrors,
             parts: {
                 style: T.tokens(T.join(styleTags)),
-                scene: T.tokens(T.join([count, ...sceneTags, sceneSentence])),
-                chars: chars.map(c => ({ name: c.name, tokens: c.tokens }))
+                scene: T.tokens(T.join([count, ...dedupSceneTags, sceneSentence])),
+                quality: qualityTokens,
+                chars: chars.map(c => ({ name: c.name, tokens: c.tokens, ucTokens: c.ucTokens }))
             }
         };
         if (budget.over) {
             notes.push({
                 level: 'warn',
-                text: m.shared
-                    ? `${m.label}는 베이스와 캐릭터 칸이 ${m.budget}토큰을 나눠 써요. 지금 약 ${used}토큰이라 뒤쪽 태그가 잘릴 수 있어요.`
-                    : `베이스가 약 ${used}/${m.budget}토큰이라 뒤쪽이 잘릴 수 있어요.`
+                critical: true,
+                text: `${m.label} 긍정 프롬프트가 약 ${used}/${m.budget}토큰(베이스 ${baseTokens + qualityTokens} + 캐릭터 ${charTokens})이라 한도를 넘었어요. 뒤쪽 태그가 잘릴 수 있어요.`
+            });
+        }
+        if (budget.neg.over) {
+            notes.push({
+                level: 'warn',
+                critical: true,
+                text: `${m.label} 네거티브(UC)가 약 ${negUsed}/${m.budget}토큰(프리셋 포함 베이스 ${negFullBaseTokens} + 캐릭터 UC ${negCharTokens})이라 한도를 넘었어요.`
             });
         }
         return { model: m.id, family: m.family, base, baseNeg, count, chars, budget, notes };

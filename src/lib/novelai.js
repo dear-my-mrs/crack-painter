@@ -216,19 +216,85 @@ const Nai = (() => {
         if (bad.length) throw Object.assign(new Error(`생성 옵션 값이 잘못됐어요: ${bad.join(', ')}. 설정 → 생성 옵션에서 고쳐 주세요.`), { pane: 'gen' });
     }
 
+    const SAMPLER_LABELS = Object.freeze({
+        k_euler_ancestral: 'Euler Ancestral',
+        k_euler: 'Euler',
+        k_dpmpp_2s_ancestral: 'DPM++ 2S Ancestral',
+        k_dpmpp_2m_sde: 'DPM++ 2M SDE',
+        k_dpmpp_2m: 'DPM++ 2M',
+        k_dpmpp_sde: 'DPM++ SDE'
+    });
+
+    const NOISE_LABELS = Object.freeze({
+        karras: 'Karras',
+        exponential: 'Exponential',
+        polyexponential: 'Polyexponential'
+    });
+
+    function samplerLabel(id, short = false) {
+        const full = SAMPLER_LABELS[id] || String(id || '');
+        return short ? full.replace('Ancestral', 'A') : full;
+    }
+
+    /** 그림 한 장 또는 현재 설정의 NAI 파라미터 한 줄 요약 */
+    function formatGen(gen, modelId, { includeModel = true, includeSize = true, short = false } = {}) {
+        const g = { ...GEN_DEFAULTS, ...(gen || {}) };
+        const m = Models.get(modelId);
+        const v5 = m.family === 'v5';
+        const size = SIZES[g.size] || SIZES.portrait;
+        const cfg = v5 ? g.scaleV5 : g.scaleV45;
+        const rescale = v5 ? g.rescaleV5 : g.rescaleV45;
+        const uc = ucPick(m.id, g.ucPreset);
+        const parts = [];
+        if (includeModel) parts.push(`NAI ${m.label}`);
+        if (includeSize) parts.push(`${size.w}×${size.h}`);
+        parts.push(`${g.steps}스텝`);
+        parts.push(`CFG ${cfg}`);
+        if (Number(rescale)) parts.push(`Rescale ${rescale}`);
+        parts.push(short ? samplerLabel(g.sampler, true) : `${samplerLabel(g.sampler, false)} (${NOISE_LABELS[g.noise] || g.noise})`);
+        if (!short) {
+            const q = v5 ? ({ none: 'Q:없음', light: 'Q:Light', standard: 'Q:Standard' }[g.qualityV5] || 'Q:Standard') : (g.qualityV45 !== false ? 'Q:ON' : 'Q:OFF');
+            parts.push(`${q} · ${UC_NAMES[uc]} UC`);
+        }
+        return parts.join(' · ');
+    }
+
     function summary(body, assembled) {
         const p = body.parameters;
         const cap = p.v4_prompt.caption;
+        const b = assembled.budget;
         return [
             `model: ${body.model} (params_version ${p.params_version})`,
             `size: ${p.width}x${p.height} · steps ${p.steps} · scale ${p.scale} · rescale ${p.cfg_rescale} · ${p.sampler}/${p.noise_schedule}`,
             `uc preset: ${p.ucPresetId ?? p.ucPreset} · coords: ${p.v4_prompt.use_coords} · characters: ${cap.char_captions.length}`,
-            `tokens(추정): base ${assembled.budget.base} · chars ${assembled.budget.chars} / ${assembled.budget.limit}`,
+            `tokens(추정): 긍정 ${b.used}/${b.limit} (base ${b.base}${b.quality ? ` + quality ${b.quality}` : ''} + chars ${b.chars}) · 네거티브 ${b.neg?.used ?? 0}/${b.limit}`,
             '',
             `[base_caption] ${cap.base_caption}`,
             ...cap.char_captions.map((c, i) => `[char ${i}] (${c.centers[0].x},${c.centers[0].y}) ${c.char_caption}`),
             `[negative] ${p.negative_prompt}`
         ].join('\n');
+    }
+
+    async function subscription(apiKey) {
+        if (!apiKey) return null;
+        const sub = await Http.send({
+            url: 'https://image.novelai.net/user/subscription',
+            headers: { Authorization: `Bearer ${apiKey}` },
+            timeout: 20000
+        });
+        const tierNum = sub?.tier;
+        const tierName = ['Paper', 'Tablet', 'Scroll', 'Opus'][tierNum] || `Tier ${tierNum ?? '?'}`;
+        const left = sub?.trainingStepsLeft || {};
+        const fixed = Number(left.fixedTrainingStepsLeft || 0);
+        const purchased = Number(left.purchasedTrainingSteps || 0);
+        return {
+            tier: tierNum,
+            tierName,
+            active: sub?.active !== false,
+            anlas: fixed + purchased,
+            fixedAnlas: fixed,
+            purchasedAnlas: purchased
+        };
     }
 
     async function draw({ assembled, gen, apiKey, seed, signal }) {
@@ -253,5 +319,5 @@ const Nai = (() => {
         return { blob: image(buffer), seed: useSeed, payload: body };
     }
 
-    return { SIZES, GEN_DEFAULTS, UC_NAMES, V5_QUALITY, ucTable, ucPick, negative, payload, image, draw, randomSeed };
+    return { SIZES, GEN_DEFAULTS, UC_NAMES, V5_QUALITY, SAMPLER_LABELS, NOISE_LABELS, samplerLabel, formatGen, ucTable, ucPick, negative, payload, image, subscription, draw, randomSeed };
 })();

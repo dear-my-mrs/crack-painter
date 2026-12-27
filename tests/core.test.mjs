@@ -59,10 +59,52 @@ test('V4.5는 문장을 안 보내고 512 합산 예산', () => {
     assert.equal(a.budget.limit, 512);
 });
 
-test('V5 예산은 베이스만', () => {
+test('V5 예산: 베이스+퀄리티+캐릭터 긍정 합산 및 UC 프리셋 포함 네거티브 계산', () => {
     const a = Compose.build(sample(), V5);
     assert.equal(a.budget.shared, false);
-    assert.equal(a.budget.used, a.budget.base);
+    assert.equal(a.budget.used, a.budget.base + a.budget.chars);
+    assert.equal(a.budget.limit, 1471);
+
+    const withGen = Compose.build(sample(), V5, Nai.GEN_DEFAULTS);
+    assert.ok(withGen.budget.quality > 0);
+    assert.equal(withGen.budget.used, withGen.budget.base + withGen.budget.quality + withGen.budget.chars);
+    assert.ok(withGen.budget.neg.preset > 0);
+    assert.equal(withGen.budget.neg.used, withGen.budget.neg.fullBase + withGen.budget.neg.chars);
+
+    // V5에서도 캐릭터 프롬프트가 길어져 한도를 넘으면 초과 경고가 뜬다
+    const overChar = sample();
+    overChar.chars[0].look = Array.from({ length: 650 }, (_, i) => `tag number ${i}`).join(', ');
+    const overBuilt = Compose.build(overChar, V5, Nai.GEN_DEFAULTS);
+    assert.equal(overBuilt.budget.over, true);
+    assert.ok(overBuilt.notes.some(n => n.critical && /1471/.test(n.text)));
+});
+
+test('토큰 추정(가중치·괄호 제외), 스타일 의도적 중복 보존, 가중치(::) 문법 검사, 옵션 요약', () => {
+    assert.equal(Tags.tokens(''), 0);
+    assert.equal(Tags.tokens('1.35::short forehead, low natural hairline::'), Tags.tokens('short forehead, low natural hairline'));
+    assert.equal(Tags.tokens('{{masterpiece}}'), Tags.tokens('masterpiece'));
+
+    // 정상 가중치 문법
+    assert.deepEqual(Tags.lintWeights('1.1::artist:hwan (mob hwan)::, 0.9::artist:mgong520 ::, -2::muted color::, 2::young man,:: 1.1::half-closed eyes::'), []);
+    // 깨진 가중치 문법
+    assert.ok(Tags.lintWeights('1.2::looking at viewer.::').some(m => /마침표/.test(m)));
+    assert.ok(Tags.lintWeights('1.2::close-up-::').some(m => /하이픈/.test(m)));
+    assert.ok(Tags.lintWeights('2::a, 1.1::b::, c::').some(m => /겹쳐/.test(m)));
+    assert.ok(Tags.lintWeights('solo, bad::, smile').some(m => /여는/.test(m)));
+    assert.ok(Tags.lintWeights('1.4::broad shoulders, tall').some(m => /닫히지/.test(m)));
+    assert.ok(Tags.lintWeights('0.9::artist:mgong520::').some(m => /숫자로 끝나는/.test(m)));
+
+    // 기본 스타일에 사용자가 의도적으로 두 번 넣은 태그는 삭제하지 않는다
+    const st = sample();
+    st.style.pos = 'artist:foo, very aesthetic, masterpiece, year 2025, very aesthetic, masterpiece';
+    st.scene.tags = '1.2::indoors.::';
+    const built = Compose.build(st, V5, Nai.GEN_DEFAULTS);
+    assert.equal(built.base.match(/very aesthetic/g).length, 2);
+    assert.equal(built.budget.syntaxErrors.length, 1);
+    assert.ok(built.notes.some(n => n.level === 'error' && /장면 태그/.test(n.text)));
+
+    // NAI 생성 파라미터 한 줄 포맷
+    assert.match(Nai.formatGen({ ...Nai.GEN_DEFAULTS, steps: 23, scaleV5: 5.3 }, V5), /NAI V5 Full · 832×1216 · 23스텝 · CFG 5\.3/);
 });
 
 test('예산 넘으면 경고', () => {

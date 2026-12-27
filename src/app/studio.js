@@ -1,17 +1,70 @@
 // Studio — 답변 하나를 분석해서 칸별로 확인·수정하고 그린다.
 // 오른쪽 칸 구성이 NAI 요청 모양 그대로다:
-//   베이스 프롬프트 = 스타일(직접 고정) + 장면(AI)   → base_caption
-//   캐릭터 프롬프트 = 인물마다 한 칸                 → char_captions[]
+//   상단 고정 바     = Steps · Guidance · Rescale · 샘플러 · 노이즈 · 퀄리티 · UC · 좌표 (항상 노출)
+//   베이스 프롬프트   = 스타일(평소 1줄 접힘) + 장면(AI)    → base_caption
+//   캐릭터 프롬프트   = 인물마다 한 칸                      → char_captions[]
+//   하단 고정 푸터   = 중요 경고 + 긍정/네거티브 2줄 토큰 게이지 + 해상도·시드 고정·생성
 const Studio = (() => {
     'use strict';
     const { esc, icon } = Kit;
 
     let s = null;                 // 열린 스튜디오 하나
     const drafts = new Map();     // 실수로 닫아도 고치던 내용을 메시지별로 기억
+    let subCache = null;          // { tierName, active, anlas, delta }
+    let subFetching = false;
 
     const busy = () => Boolean(s && s.phase !== 'idle');
     const v5 = () => Models.isV5(s.model);
     const swatch = i => `k-${i % 6}`;
+
+    const GEN_COMPARE_KEYS = ['size', 'steps', 'scaleV5', 'scaleV45', 'rescaleV5', 'rescaleV45', 'sampler', 'noise', 'ucPreset', 'qualityV45', 'qualityV5', 'useCoords'];
+
+    function isGenDirty() {
+        if (!s) return false;
+        const p = Prefs.get();
+        if (s.model !== p.model) return true;
+        return GEN_COMPARE_KEYS.some(k => String(s.gen[k] ?? '') !== String(p.gen[k] ?? ''));
+    }
+
+    function anlasHtml() {
+        if (subFetching && !subCache) return `<span class="anlas-dot"></span><span>Anlas…</span>`;
+        if (!subCache) return `<span>Anlas 확인</span>`;
+        const warn = !subCache.active || subCache.anlas < 100;
+        const delta = subCache.delta ? `<span class="anlas-delta">(${subCache.delta > 0 ? `+${subCache.delta}` : subCache.delta})</span>` : '';
+        return `<span class="anlas-dot"></span><span class="anlas-tier">${esc(subCache.tierName)} ·</span><span>${subCache.anlas.toLocaleString()} Anlas</span>${delta}${warn && !subCache.active ? '<span>(비활성)</span>' : ''}`;
+    }
+
+    function paintHeaderRight() {
+        if (!s?.win) return;
+        const warn = subCache && (!subCache.active || subCache.anlas < 100);
+        s.win.right(`
+            <button type="button" class="anlas-pill${warn ? ' is-warn' : ''}" data-do="refresh-anlas" data-anlas title="NovelAI 구독 등급 · 남은 Anlas (클릭하면 새로고침)">${anlasHtml()}</button>
+            <select class="dropdown" data-model style="width:auto">${Kit.options(Models.list().map(m => [m.id, `NAI ${m.label}`]), s.model)}</select>
+            <button class="iconbutton" data-do="gallery" title="삽화 갤러리">${icon.photo}</button>
+            <button class="iconbutton" data-do="settings" title="설정">${icon.cog}</button>`);
+    }
+
+    async function refreshAnlas(toastOnDone = false) {
+        const key = Prefs.keys().naiKey;
+        if (!key || subFetching) return;
+        subFetching = true;
+        const pill = s?.win?.el.querySelector('[data-anlas]');
+        if (pill && !subCache) pill.innerHTML = anlasHtml();
+        try {
+            const prev = subCache?.anlas;
+            const next = await Nai.subscription(key);
+            if (next) {
+                const delta = prev != null && prev !== next.anlas ? next.anlas - prev : (toastOnDone ? 0 : subCache?.delta || 0);
+                subCache = { ...next, delta };
+                if (toastOnDone) Kit.toast({ title: `${next.tierName} · ${next.anlas.toLocaleString()} Anlas`, kind: 'ok', body: next.active ? 'NovelAI 구독 잔액을 새로고침했어요.' : '구독이 비활성 상태예요.' });
+            }
+        } catch (err) {
+            if (toastOnDone) Engine.report(err, 'Anlas 조회 실패');
+        } finally {
+            subFetching = false;
+            paintHeaderRight();
+        }
+    }
 
     function open(markdown) {
         const messageKey = Site.keyOf(markdown);
@@ -23,7 +76,8 @@ const Studio = (() => {
             roomId: Site.room(), messageKey, markdown,
             paragraphs: Site.paragraphs(markdown),
             state: null, model: p.model, gen: { ...p.gen, seed: '' },
-            styleEdited: false, dirty: false, restored: false, showMore: false, showGen: false,
+            seedLocked: false, showStyle: false,
+            styleEdited: false, dirty: false, restored: false, showMore: false,
             phase: 'idle', phaseText: '', error: '', controller: null,
             rec: null, view: -1, request: ''
         };
@@ -32,15 +86,21 @@ const Studio = (() => {
             id: 'studio', cls: 'studio', title: '삽화 스튜디오',
             onClose: () => {
                 if (me.phase === 'analyzing') me.controller?.abort();
-                if (me.state && me.dirty) drafts.set(me.messageKey, { state: Engine.copy(me.state), gen: { ...me.gen }, styleEdited: me.styleEdited });
+                if (me.state && me.dirty) {
+                    drafts.set(me.messageKey, {
+                        state: Engine.copy(me.state),
+                        model: me.model,
+                        gen: { ...me.gen },
+                        seedLocked: me.seedLocked,
+                        styleEdited: me.styleEdited
+                    });
+                }
                 if (s === me) s = null;
             }
         });
-        s.win.right(`
-            <select class="dropdown" data-model style="width:auto">${Kit.options(Models.list().map(m => [m.id, `NAI ${m.label}`]), s.model)}</select>
-            <button class="iconbutton" data-do="gallery" title="삽화 갤러리">${icon.photo}</button>
-            <button class="iconbutton" data-do="settings" title="설정">${icon.cog}</button>`);
+        paintHeaderRight();
         wire(s.win.el);
+        refreshAnlas(false);
         start(s);
     }
 
@@ -51,14 +111,24 @@ const Studio = (() => {
         if (shots.length) me.view = me.rec.index;
         const draft = drafts.get(me.messageKey);
         if (draft) {
-            Object.assign(me, { state: draft.state, styleEdited: draft.styleEdited, dirty: true, restored: true });
+            Object.assign(me, {
+                state: draft.state,
+                model: draft.model || me.model,
+                seedLocked: Boolean(draft.seedLocked),
+                styleEdited: draft.styleEdited,
+                dirty: true,
+                restored: true
+            });
             me.gen = { ...me.gen, ...draft.gen };
+            paintHeaderRight();
             draw();
         } else if (shots.length) {
             const shown = shots[me.rec.index];
             me.state = Engine.copy(shown.state);
             me.state.style = Prefs.styleFor();
-            me.gen.size = shown.gen?.size || me.gen.size;
+            if (shown.model && Models.ALL[shown.model]) me.model = shown.model;
+            if (shown.gen) me.gen = { ...me.gen, ...shown.gen, seed: '' };
+            paintHeaderRight();
             draw();
         } else {
             draw();
@@ -129,7 +199,7 @@ const Studio = (() => {
     async function generate() {
         const me = s;
         if (!me || busy() || !me.state) return;
-        const assembled = Compose.build(me.state, me.model);
+        const assembled = Compose.build(me.state, me.model, me.gen);
         if (!assembled.base && !assembled.chars.length) { Engine.report(new Error('프롬프트가 비어 있어요.')); return; }
         if (Engine.running.has(me.messageKey)) { Kit.toast({ title: '이 답변은 이미 생성 중이에요' }); return; }
         Disk.warm();
@@ -137,12 +207,14 @@ const Studio = (() => {
         Object.assign(me, { phase: 'generating', phaseText: 'NovelAI가 그리는 중', error: '' });
         draw();
         try {
-            const { rec } = await Engine.generate({
+            const { rec, seed } = await Engine.generate({
                 roomId: me.roomId, messageKey: me.messageKey, markdown: me.markdown,
                 state: me.state, model: me.model, gen: { ...me.gen }, signal: me.controller.signal
             });
             drafts.delete(me.messageKey);
+            refreshAnlas(false);
             if (s !== me) { Kit.toast({ title: '삽화 완성', kind: 'ok', body: me.state.title || '채팅에 넣었어요.' }); return; }
+            if (me.seedLocked && !me.gen.seed) me.gen.seed = String(seed);
             Object.assign(me, { rec, view: rec.index, dirty: false, restored: false });
         } catch (err) {
             if (s === me && err?.name !== 'AbortError') me.error = err.message;
@@ -154,12 +226,21 @@ const Studio = (() => {
     }
 
     // ── 그리기 ─────────────────────────────────────────
+    function subtitleText() {
+        if (!s) return '';
+        const st = s.state;
+        const parts = [];
+        if (s.paragraphs.length) parts.push(`문단 ${(st?.paragraph ?? 0) + 1} 뒤`);
+        parts.push(Nai.formatGen(s.gen, s.model, { includeModel: true, includeSize: true, short: true }));
+        return parts.join(' · ');
+    }
+
     function draw() {
         if (!s) return;
         const st = s.state;
-        s.win.title(st?.title || '삽화 스튜디오', s.paragraphs.length ? `문단 ${(st?.paragraph ?? 0) + 1} 뒤에 넣음 · ${Models.get(s.model).label}` : '');
+        s.win.title(st?.title || '삽화 스튜디오', subtitleText());
         const keepScroll = s.win.body.querySelector('.panel-scroll')?.scrollTop || 0;
-        s.win.body.innerHTML = `${stageHtml()}<div class="panel">${st ? `<div class="panel-scroll scroll">${panelHtml()}</div>${footHtml()}` : '<div class="panel-scroll"></div>'}</div>`;
+        s.win.body.innerHTML = `${stageHtml()}<div class="panel">${st ? `${naiBarHtml()}<div class="panel-scroll scroll">${panelHtml()}</div>${footHtml()}` : '<div class="panel-scroll"></div>'}</div>`;
         const scroller = s.win.body.querySelector('.panel-scroll');
         if (scroller) scroller.scrollTop = keepScroll;
         loadImages();
@@ -185,18 +266,25 @@ const Studio = (() => {
         const overlay = busy() ? `<div class="busy"><div class="busy-card">${Kit.spinner()}<b>${esc(s.phaseText)}</b><button class="button" data-do="cancel">취소</button></div></div>` : '';
         const picture = shot
             ? `<img data-img="${esc(shot.imageId)}" alt="">`
-            : `<div class="empty-state">${icon.photo}<b>${s.state ? '아직 그림이 없어요' : '장면을 읽는 중'}</b><span>${s.state ? '칸별 프롬프트를 확인하고 「생성」을 눌러 주세요.' : ''}</span></div>`;
+            : `<div class="empty-state">${icon.photo}<b>${s.state ? '아직 그림이 없어요' : '장면을 읽는 중'}</b><span>${s.state ? '상단 NAI 옵션과 칸별 프롬프트를 확인하고 「생성」을 눌러 주세요.' : ''}</span></div>`;
+        const shotLocked = shot && s.seedLocked && String(s.gen.seed) === String(shot.seed);
+        const meta = shot ? `
+          <div class="stage-meta">
+            <span class="meta-spec" title="${esc(Nai.formatGen(shot.gen, shot.model))}">${esc(Nai.formatGen(shot.gen, shot.model, { short: false }))}</span>
+            <span class="meta-seed">seed ${esc(shot.seed)}</span>
+            <button type="button" class="button is-ghost is-mini" data-do="lock-shot-seed" title="이 그림의 시드를 고정해 태그만 바꿔 다시 그리기">${shotLocked ? icon.lock : icon.dice}${shotLocked ? '고정됨' : '시드 고정'}</button>
+          </div>` : '';
         const strip = shots.length ? `
           <div class="strip scroll">
-            ${shots.map((x, i) => `<button class="thumb${i === s.view ? ' is-on' : ''}" data-thumb="${i}" title="${i + 1}번째 · seed ${x.seed}"><img data-img="${esc(x.imageId)}" alt="">${i === s.rec.index ? `<span class="pin" title="채팅에 보이는 그림">${icon.pin}</span>` : ''}</button>`).join('')}
+            ${shots.map((x, i) => `<button class="thumb${i === s.view ? ' is-on' : ''}" data-thumb="${i}" title="${esc(`${i + 1}번째 · ${Nai.formatGen(x.gen, x.model, { short: true })} · seed ${x.seed}`)}"><img data-img="${esc(x.imageId)}" alt="">${i === s.rec.index ? `<span class="pin" title="채팅에 보이는 그림">${icon.pin}</span>` : ''}</button>`).join('')}
             <div class="strip-tools">
               <button class="iconbutton" data-do="show-in-chat" title="이 그림을 채팅에 표시"${s.view === s.rec.index ? ' disabled' : ''}>${icon.check}</button>
-              <button class="iconbutton" data-do="load-prompt" title="이 그림의 프롬프트 불러오기">${icon.text}</button>
-              <button class="iconbutton" data-do="reuse-seed" title="이 그림의 시드 쓰기">${icon.dice}</button>
+              <button class="iconbutton" data-do="load-prompt" title="이 그림의 프롬프트와 NAI 생성 옵션 불러오기">${icon.text}</button>
+              <button class="iconbutton" data-do="reuse-seed" title="이 그림의 시드 고정해서 쓰기">${icon.dice}</button>
               <button class="iconbutton" data-do="delete-view" title="이 그림 삭제">${icon.bin}</button>
             </div>
           </div>` : '';
-        return `<div class="stage"><div class="canvas">${picture}${overlay}</div>${strip}</div>`;
+        return `<div class="stage"><div class="canvas">${picture}${overlay}</div>${meta}${strip}</div>`;
     }
 
     const sub = (label, note = '') => `<span class="sublabel">${label}${note ? ` <span class="dim">${note}</span>` : ''}</span>`;
@@ -205,10 +293,57 @@ const Studio = (() => {
 
     const SAMPLERS = [
         ['k_euler_ancestral', 'Euler Ancestral'], ['k_euler', 'Euler'],
-        ['k_dpmpp_2s_ancestral', 'DPM++ 2S Ancestral'], ['k_dpmpp_2m_sde', 'DPM++ 2M SDE'],
+        ['k_dpmpp_2s_ancestral', 'DPM++ 2S A'], ['k_dpmpp_2m_sde', 'DPM++ 2M SDE'],
         ['k_dpmpp_2m', 'DPM++ 2M'], ['k_dpmpp_sde', 'DPM++ SDE']
     ];
-    const NOISES = [['karras', 'Karras'], ['exponential', 'Exponential'], ['polyexponential', 'Polyexponential']];
+    const NOISES = [['karras', 'Karras'], ['exponential', 'Exponential'], ['polyexponential', 'Polyexp']];
+
+    // 상단 고정 NAI 파라미터 바 — 스크롤 없이 언제나 보임
+    function naiBarHtml() {
+        const g = s.gen;
+        const isV5 = v5();
+        const cfg = isV5 ? g.scaleV5 : g.scaleV45;
+        const rescale = isV5 ? g.rescaleV5 : g.rescaleV45;
+        const ucChoices = [[2, 'UC 없음'], ...Object.keys(Nai.ucTable(s.model)).map(k => [k, `${Nai.UC_NAMES[k]} UC`])];
+        const qControl = isV5
+            ? `<select class="dropdown is-compact" data-gen="qualityV5" title="V5 퀄리티 태그 프리셋">${Kit.options([['standard', 'Q: Standard'], ['light', 'Q: Light'], ['none', 'Q: 없음']], g.qualityV5)}</select>`
+            : `<button type="button" class="chip-toggle${g.qualityV45 !== false ? ' is-on' : ''}" data-do="toggle-qv45" title="V4.5 서버 퀄리티 태그 자동 추가">Q: ${g.qualityV45 !== false ? 'ON' : 'OFF'}</button>`;
+        const stepOver = Number(g.steps) > 28;
+        return `
+          <div class="nai-bar">
+            <div class="nai-row">
+              <label class="nai-field" title="샘플링 스텝 (1~50 · 28 초과 시 Opus도 Anlas 차감)"><span>Steps${stepOver ? ' ⚠' : ''}</span>
+                <input class="input is-num is-mono${stepOver ? ' is-warn' : ''}" type="number" min="1" max="50" step="1" data-gen="steps" data-num value="${esc(g.steps)}"></label>
+              <label class="nai-field" title="Prompt Guidance / CFG Scale (0~10)"><span>Guidance</span>
+                <input class="input is-num is-mono" type="number" min="0" max="10" step="0.1" data-gen="${isV5 ? 'scaleV5' : 'scaleV45'}" data-num value="${esc(cfg)}"></label>
+              <label class="nai-field" title="Prompt Guidance Rescale (0~1)"><span>Rescale</span>
+                <input class="input is-num is-mono" type="number" min="0" max="1" step="0.01" data-gen="${isV5 ? 'rescaleV5' : 'rescaleV45'}" data-num value="${esc(rescale)}"></label>
+              <label class="nai-field is-grow" title="샘플러"><span>샘플러</span>
+                <select class="dropdown is-compact" data-gen="sampler">${Kit.options(SAMPLERS, g.sampler)}</select></label>
+            </div>
+            <div class="nai-row is-sub">
+              <select class="dropdown is-compact" data-gen="noise" style="flex:1" title="노이즈 스케줄">${Kit.options(NOISES, g.noise)}</select>
+              <div style="flex:1;display:flex">${qControl}</div>
+              <select class="dropdown is-compact" data-uc style="flex:1.15" title="네거티브 UC 프리셋">${Kit.options(ucChoices, Nai.ucPick(s.model, g.ucPreset))}</select>
+              <button type="button" class="chip-toggle${g.useCoords ? ' is-on' : ''}" data-do="toggle-coords" title="2명 이상일 때 좌·중·우 위치 좌표 전송">좌표 ${g.useCoords ? 'ON' : 'OFF'}</button>
+            </div>
+            <div class="nai-dirty hide" data-gen-dirty></div>
+          </div>`;
+    }
+
+    function activeStyleName(st) {
+        if (s.styleEdited) return '직접 수정됨';
+        const p = Prefs.get();
+        const sid = Site.storyPeek().id;
+        const pid = sid ? p.storyStyle?.[sid] : '';
+        if (pid) {
+            const found = p.presets.find(x => x.id === pid);
+            if (found && (found.pos || '') === (st.style.pos || '')) return found.name;
+        }
+        const matched = p.presets.find(x => x.pos && x.pos === st.style.pos);
+        if (matched) return matched.name;
+        return st.style.pos?.trim() ? '기본 스타일' : '비어 있음';
+    }
 
     function panelHtml() {
         const st = s.state;
@@ -217,13 +352,9 @@ const Studio = (() => {
         const r = s.roomId ? (p.rooms?.[s.roomId] || {}) : {};
         const curCam = r.camera && r.camera !== 'default' ? r.camera : (p.scene.camera || 'pov');
         const curPeople = r.people && r.people !== 'default' ? String(r.people) : String(p.scene.people || 'auto');
-        const g = s.gen;
         const isV5 = v5();
-        const cfg = isV5 ? g.scaleV5 : g.scaleV45;
-        const rescale = isV5 ? g.rescaleV5 : g.rescaleV45;
-        const samplerShort = (SAMPLERS.find(([k]) => k === g.sampler)?.[1] || g.sampler).replace('Ancestral', 'A');
         const paraChoices = s.paragraphs.map(x => [x.index, `문단 ${x.index + 1} · ${x.text.slice(0, 34)}${x.text.length > 34 ? '…' : ''}`]);
-        const ucChoices = [[2, 'UC 프리셋 없음'], ...Object.keys(Nai.ucTable(s.model)).map(k => [k, `${Nai.UC_NAMES[k]} UC`])];
+        const styleOpen = s.showStyle || !st.style.pos.trim();
         return `
         <div class="caption"><span>장면 · AI 수정</span><span class="fill"></span><button class="button is-ghost is-mini" data-do="reanalyze-fresh" title="채팅 답변을 처음부터 새로 분석">${icon.again}처음부터 다시</button></div>
         <div class="card">
@@ -241,18 +372,25 @@ const Studio = (() => {
           </div>
         </div>
 
-        <div class="caption"><span>베이스 프롬프트</span><span class="layer-hint">${icon.stack}base_caption · 그림 전체</span><span class="fill"></span><span class="tag" data-tok="base"></span></div>
+        <div class="caption"><span>베이스 프롬프트</span><span class="layer-hint">${icon.stack}base_caption</span><span class="fill"></span><span class="tag" data-tok="base"></span></div>
         <div class="card">
           <div class="block">
-            <div class="block-head"><span class="swatch k-style"></span><span class="block-name">스타일</span><span class="dim small">작가 · 화풍 · 퀄리티 — 직접 고정</span>
+            <div class="block-head">
+              <span class="swatch k-style"></span>
+              <span class="block-name">스타일</span>
+              <span class="tag is-blue" data-style-name>${esc(activeStyleName(st))}</span>
+              <span class="tag" data-tok="style"></span>
               <span class="fill"></span>
-              <button class="button is-ghost" data-do="preset">프리셋</button>
-              <button class="button is-ghost" data-do="save-style" title="모든 장면에 쓰는 기본 스타일로 저장">기본값으로 저장</button>
+              <button class="button is-ghost is-mini" data-do="preset">프리셋</button>
+              ${styleOpen ? '<button class="button is-ghost is-mini" data-do="save-style" title="모든 장면에 쓰는 기본 스타일로 저장">기본값 저장</button>' : ''}
+              ${st.style.pos.trim() ? `<button class="button is-ghost is-mini" data-do="toggle-style">${styleOpen ? '접기' : '편집'}</button>` : ''}
             </div>
-            ${area('style.pos', st.style.pos, { placeholder: 'artist:이름, 화풍 태그…  (캐릭터 칸에 넣은 작가 태그도 여기로 올라와요)' })}
+            ${styleOpen
+                ? area('style.pos', st.style.pos, { placeholder: 'artist:이름, 화풍 태그…  (캐릭터 칸에 넣은 작가 태그도 여기로 올라와요)' })
+                : `<div class="style-preview is-mono" data-do="toggle-style" title="클릭해 스타일 태그 펼치기">${esc(st.style.pos)}</div>`}
           </div>
           <div class="block">
-            <div class="block-head"><span class="swatch k-scene"></span><span class="block-name">장면</span><span class="dim small">인원수 · 구도 · 배경 · 조명 — AI</span></div>
+            <div class="block-head"><span class="swatch k-scene"></span><span class="block-name">장면</span><span class="dim small">인원수 · 구도 · 배경 · 조명 — AI</span><span class="fill"></span><span class="tag" data-tok="scene"></span></div>
             <div class="line"><span class="sublabel" style="width:44px">인원수</span><input class="input is-mono" data-bind="scene.count" placeholder="자동: ${esc(Compose.autoCount(st, s.model) || '없음')}" value="${esc(st.scene.count)}"></div>
             ${area('scene.tags', st.scene.tags, { placeholder: 'cowboy shot, indoors, bedroom, night, lamplight…' })}
             ${isV5 ? `${sub('장면 문장', 'V5 자연어')}${area('scene.caption', st.scene.caption, { mono: false, short: true, placeholder: 'Soft light falls from the window on the left…' })}` : ''}
@@ -265,41 +403,24 @@ const Studio = (() => {
           <div class="cell is-foot"><button class="button is-ghost is-mini" data-do="add-char" style="margin-left:-6px">${icon.add}인물 추가</button><span class="fill"></span><span class="dim small">${m.label} 최대 ${m.maxChars}명</span></div>
         </div>
 
-        <details class="more" data-more="neg"${s.showMore ? ' open' : ''}><summary class="caption">${icon.chevron}<span>네거티브 · UC</span><span class="dim" style="font-weight:400">필요할 때만</span></summary>
+        <details class="more" data-more="neg"${s.showMore ? ' open' : ''}><summary class="caption">${icon.chevron}<span>네거티브 · UC</span><span class="fill"></span><span class="tag" data-tok="neg"></span></summary>
           <div class="card"><div class="block">
-            <div class="line"><span class="sublabel fill">기본 네거티브 <span class="dim">스타일과 같이 저장</span></span>
-              <select class="dropdown" data-uc style="width:auto">${Kit.options(ucChoices, Nai.ucPick(s.model, s.gen.ucPreset))}</select></div>
+            <div class="line"><span class="sublabel fill">기본 네거티브 <span class="dim">스타일과 같이 저장 · UC 프리셋은 상단 바에서 변경</span></span></div>
             ${area('style.neg', st.style.neg, { short: true, placeholder: 'lowres, bad anatomy…' })}
-            ${sub('이 장면만')}
+            ${sub('이 장면만 추가 네거티브')}
             ${area('neg', st.neg, { short: true })}
           </div></div>
         </details>
 
-        <details class="more" data-more="gen"${s.showGen ? ' open' : ''}><summary class="caption">${icon.chevron}<span>생성 옵션</span><span class="dim" style="font-weight:400" data-gen-sum>${esc(g.steps)}스텝 · CFG ${esc(cfg)} · ${esc(samplerShort)}</span></summary>
-          <div class="card">
-            <div class="cell is-col">
-              <div class="gen-grid">
-                <label>스텝<input class="input is-num is-mono" type="number" step="1" data-gen="steps" data-num value="${esc(g.steps)}"></label>
-                <label>Guidance<input class="input is-num is-mono" type="number" step="0.1" data-gen="${isV5 ? 'scaleV5' : 'scaleV45'}" data-num value="${esc(cfg)}"></label>
-                <label>Rescale<input class="input is-num is-mono" type="number" step="0.01" data-gen="${isV5 ? 'rescaleV5' : 'rescaleV45'}" data-num value="${esc(rescale)}"></label>
-              </div>
-            </div>
-            <div class="cell"><span class="cell-label"><b>샘플러</b></span><select class="dropdown" data-gen="sampler" style="width:auto">${Kit.options(SAMPLERS, g.sampler)}</select></div>
-            <div class="cell"><span class="cell-label"><b>노이즈 스케줄</b></span><select class="dropdown" data-gen="noise" style="width:auto">${Kit.options(NOISES, g.noise)}</select></div>
-            <div class="cell"><span class="cell-label"><b>퀄리티 태그</b></span>${isV5
-                ? Kit.seg('qualityV5', [['none', '없음'], ['light', 'Light'], ['standard', 'Standard']], g.qualityV5, 'is-small')
-                : Kit.toggle('qualityV45', g.qualityV45 !== false)}</div>
-            <div class="cell"><span class="cell-label"><b>좌우 위치 지정</b><small>2명 이상일 때 좌·중·우 선택</small></span>${Kit.toggle('useCoords', Boolean(g.useCoords))}</div>
-          </div>
-        </details>
-
         <div class="hints" data-hints></div>
-        <details class="payload"><summary>${icon.chevron}실제로 보내는 내용</summary><pre data-payload></pre></details>`;
+        <details class="payload"><summary>${icon.chevron}실제로 보내는 내용 (NAI 요청 전문)</summary><pre data-payload></pre></details>`;
     }
 
     function charHtml(c, i) {
         const off = c.enabled === false;
         const saved = c.source === 'saved';
+        const activeCount = (s.state?.chars || []).filter(x => x && x.enabled !== false).length;
+        const showPos = s.gen.useCoords || activeCount > 1;
         return `
           <div class="block${off ? ' is-off' : ''}" data-slot="${i}">
             <div class="block-head">
@@ -308,10 +429,10 @@ const Studio = (() => {
               <span class="tag${saved ? ' is-blue' : ''}">${saved ? '등록' : '엑스트라'}</span>
               <span class="tag tokens" data-tok="char${i}"></span>
               <span class="fill"></span>
-              ${s.gen.useCoords ? Kit.seg(`pos${i}`, [['left', '좌'], ['center', '중'], ['right', '우']], c.position || '', 'is-small') : ''}
+              ${showPos ? Kit.seg(`pos${i}`, [['left', '좌'], ['center', '중'], ['right', '우']], s.gen.useCoords ? (c.position || '') : '', 'is-small') : ''}
               ${saved
                 ? `<button class="iconbutton is-small" data-do="reload-look" data-i="${i}" title="저장된 외형으로 되돌리기">${icon.undo}</button>`
-                : `<button class="button is-ghost" data-do="adopt" data-i="${i}" title="다음 장면부터 같은 외형으로 그리게 캐릭터로 저장">${icon.add}등록</button>`}
+                : `<button class="button is-ghost is-mini" data-do="adopt" data-i="${i}" title="다음 장면부터 같은 외형으로 그리게 캐릭터로 저장">${icon.add}등록</button>`}
               <button class="iconbutton is-small" data-do="copy-char" data-i="${i}" title="이 인물 복사">${icon.copy}</button>
               <button class="iconbutton is-small" data-do="remove-char" data-i="${i}" title="이 칸 빼기">${icon.close}</button>
               ${Kit.toggle(`char${i}`, !off)}
@@ -324,18 +445,26 @@ const Studio = (() => {
             ${sub('행동 · 표정 · 자세', 'AI')}
             ${area(`chars.${i}.action`, c.action, { short: true, placeholder: 'sitting, looking at viewer…' })}
             ${v5() ? `${sub('인물 문장', 'V5')}${area(`chars.${i}.caption`, c.caption, { mono: false, short: true })}` : ''}
-            ${s.showMore || c.uc ? `${sub('UC')}<input class="input is-mono" data-bind="chars.${i}.uc" spellcheck="false" value="${esc(c.uc)}">` : ''}
+            ${s.showMore || c.uc ? `${sub('캐릭터 전용 UC')}<input class="input is-mono" data-bind="chars.${i}.uc" spellcheck="false" value="${esc(c.uc)}">` : ''}
           </div>`;
     }
 
     function footHtml() {
         const mac = /Mac/.test(navigator.platform);
+        const curSize = Nai.SIZES[s.gen.size] || Nai.SIZES.portrait;
+        const shot = shotInView();
+        const seedPlaceholder = shot?.seed ? `랜덤 (${shot.seed})` : '시드 (랜덤)';
         return `
           <div class="panel-foot">
+            <div class="hints is-pinned" data-critical-hints></div>
             <div class="gauge" data-gauge></div>
             <div class="line">
               ${Kit.seg('size', Object.entries(Nai.SIZES).map(([k, v]) => [k, v.label]), s.gen.size)}
-              <input class="input is-num is-mono" data-seed placeholder="랜덤" title="시드 (비우면 랜덤)" value="${esc(s.gen.seed)}">
+              <span class="size-dim is-mono" data-size-dim>${curSize.w}×${curSize.h}</span>
+              <div class="seed-box">
+                <input class="input is-num is-mono" data-seed placeholder="${esc(seedPlaceholder)}" title="시드 (비우면 랜덤)" value="${esc(s.gen.seed)}">
+                <button type="button" class="iconbutton is-small seed-lock${s.seedLocked ? ' is-on' : ''}" data-do="toggle-seed-lock" title="${s.seedLocked ? '시드 고정 해제 (랜덤으로 돌리기)' : '시드 고정 (같은 시드로 태그만 바꿔 생성)'}">${s.seedLocked ? icon.lock : icon.unlock}</button>
+              </div>
               <span class="fill"></span>
               ${busy()
                 ? '<button class="button is-large" data-do="cancel">취소</button>'
@@ -344,54 +473,114 @@ const Studio = (() => {
           </div>`;
     }
 
+    function setBadgeState(el, over, near) {
+        if (!el) return;
+        el.classList.toggle('is-danger', Boolean(over));
+        el.classList.toggle('is-warn', Boolean(!over && near));
+    }
+
     // 글자를 칠 때마다 전체를 다시 그리지 않고, 계산해서 나오는 부분만 바꾼다
     function update() {
         if (!s?.state) return;
-        const out = Compose.build(s.state, s.model);
+        s.win.title(s.state.title || '삽화 스튜디오', subtitleText());
+        const out = Compose.build(s.state, s.model, s.gen);
         const box = s.win.body;
         const b = out.budget;
-        const put = (sel, text) => { const el = box.querySelector(sel); if (el) el.textContent = text; };
-        put('[data-tok="base"]', `약 ${b.base} 토큰`);
-        put('[data-tok="chars"]', `약 ${b.chars} 토큰`);
+        const put = (sel, text) => { const el = box.querySelector(sel); if (el) el.textContent = text; return el; };
+
+        const styleNameEl = box.querySelector('[data-style-name]');
+        if (styleNameEl) styleNameEl.textContent = activeStyleName(s.state);
+
+        put('[data-tok="style"]', `${b.parts.style} 토큰`);
+        put('[data-tok="scene"]', `${b.parts.scene} 토큰`);
+        const baseEl = put('[data-tok="base"]', `베이스 ${b.base}${b.quality ? `+Q${b.quality}` : ''} 토큰`);
+        setBadgeState(baseEl, b.base + b.quality > b.limit, false);
+        const charsEl = put('[data-tok="chars"]', `합계 ${b.chars} 토큰`);
+        setBadgeState(charsEl, b.over, b.near);
+
+        const ucId = Nai.ucPick(s.model, s.gen.ucPreset);
+        const negEl = put('[data-tok="neg"]', `${Nai.UC_NAMES[ucId]} · ${b.neg.used} / ${b.neg.limit} 토큰`);
+        setBadgeState(negEl, b.neg.over, b.neg.near);
+
         s.state.chars.forEach((c, i) => {
             const sent = out.chars.find(x => x.id === (c.id || `c${i}`));
-            put(`[data-tok="char${i}"]`, sent ? String(sent.tokens) : '—');
+            const tokText = sent ? `${sent.tokens}${sent.ucTokens ? ` · UC ${sent.ucTokens}` : ''} 토큰` : '꺼짐';
+            put(`[data-tok="char${i}"]`, tokText);
         });
         const count = box.querySelector('[data-bind="scene.count"]');
         if (count && !s.state.scene.count) count.placeholder = `자동: ${Compose.autoCount(s.state, s.model) || '없음'}`;
 
+        const curSize = Nai.SIZES[s.gen.size] || Nai.SIZES.portrait;
+        put('[data-size-dim]', `${curSize.w}×${curSize.h}`);
+
+        // 상단 NAI 바: 28스텝 초과 경고 & 세션 임시 변경 안내
+        const stepInput = box.querySelector('[data-gen="steps"]');
+        const stepOver = Number(s.gen.steps) > 28;
+        if (stepInput) {
+            stepInput.classList.toggle('is-warn', stepOver);
+            const lbl = stepInput.parentElement?.querySelector('span');
+            if (lbl) lbl.textContent = `Steps${stepOver ? ' ⚠' : ''}`;
+        }
+        const dirtyBox = box.querySelector('[data-gen-dirty]');
+        if (dirtyBox) {
+            const dirty = isGenDirty();
+            if (!dirty && !stepOver) {
+                dirtyBox.classList.add('hide');
+                dirtyBox.innerHTML = '';
+            } else {
+                dirtyBox.classList.remove('hide');
+                const msg = [
+                    stepOver ? '<b class="warn-text">28스텝 초과(Opus도 Anlas 차감)</b>' : '',
+                    dirty ? '<span class="dim">옵션이 이 창에서만 변경됨</span>' : ''
+                ].filter(Boolean).join(' · ');
+                dirtyBox.innerHTML = `<span class="fill">${msg}</span>${dirty ? '<button type="button" class="button is-ghost is-mini" data-do="reset-gen">원래대로</button><button type="button" class="button is-mini" data-do="save-gen">기본값 저장</button>' : ''}`;
+            }
+        }
+
+        // 하단 긍정 + 네거티브 2줄 토큰 게이지
         const gauge = box.querySelector('[data-gauge]');
         if (gauge) {
             const parts = [['k-style', '스타일', b.parts.style], ['k-scene', '장면', b.parts.scene]];
-            if (b.shared) {
-                for (const c of out.chars) {
-                    const at = s.state.chars.findIndex((x, j) => (x.id || `c${j}`) === c.id);
-                    parts.push([swatch(at >= 0 ? at : 0), c.name, c.tokens]);
-                }
+            if (b.quality) parts.push(['k-quality', '퀄리티', b.quality]);
+            for (const c of out.chars) {
+                const at = s.state.chars.findIndex((x, j) => (x.id || `c${j}`) === c.id);
+                parts.push([swatch(at >= 0 ? at : 0), c.name, c.tokens]);
             }
-            gauge.className = `gauge${b.over ? ' is-over' : ''}`;
+            const posState = b.over ? ' is-over' : b.near ? ' is-near' : '';
+            const negState = b.neg.over ? ' is-over' : b.neg.near ? ' is-near' : '';
+            const negDetail = `UC 프리셋+기본 ${b.neg.fullBase}${b.neg.chars ? ` · 캐릭 ${b.neg.chars}` : ''}`;
             gauge.innerHTML = `
-              <div class="gauge-bar">${parts.map(([k, , n]) => `<i class="${k}" style="width:${Math.min(100, (n / b.limit) * 100)}%"></i>`).join('')}</div>
-              <div class="gauge-legend">${parts.map(([k, name, n]) => `<span class="${k}">${esc(name)} ${n}</span>`).join('')}
-                <span class="gauge-total">${b.shared ? '합산' : '베이스'} 약 ${b.shared ? b.used : b.base} / ${b.limit}</span></div>
-              ${!b.shared && b.chars ? `<div class="gauge-legend"><span class="dim">V5는 캐릭터 칸(약 ${b.chars})을 베이스 예산과 따로 세요.</span></div>` : ''}`;
+              <div class="gauge-bar">${parts.filter(([, , n]) => n > 0).map(([k, , n]) => `<i class="${k}" style="width:${Math.min(100, (n / b.limit) * 100)}%"></i>`).join('')}</div>
+              <div class="gauge-legend">${parts.filter(([, , n]) => n > 0).map(([k, name, n]) => `<span class="part ${k}">${esc(name)} ${n}</span>`).join('')}
+                <span class="gauge-total${posState}">긍정 ${b.used} / ${b.limit}${b.over ? ' (초과!)' : ''}</span></div>
+              <div class="gauge-neg-row${negState}" title="${esc(negDetail)}">
+                <span class="dim small">네거티브(${esc(Nai.UC_NAMES[ucId])})</span>
+                <div class="gauge-bar is-neg"><i style="width:${Math.min(100, (b.neg.used / b.neg.limit) * 100)}%"></i></div>
+                <span class="small gauge-total${negState}">UC ${b.neg.used} / ${b.neg.limit}${b.neg.over ? ' (초과!)' : ''}</span>
+              </div>`;
         }
 
-        const hints = box.querySelector('[data-hints]');
-        if (hints) {
-            const list = [...out.notes];
-            if (s.error) list.unshift({ level: 'error', text: s.error });
-            if (s.restored) list.unshift({ level: 'info', text: '창을 닫기 전에 고치던 내용을 불러왔어요.', act: ['discard-draft', '버리고 처음부터'] });
-            hints.innerHTML = list.map(n => `<div class="hint is-${n.level}">${n.level === 'info' ? icon.info : icon.warn}<span class="fill">${esc(n.text)}</span>${n.act ? `<button class="button" data-do="${n.act[0]}">${esc(n.act[1])}</button>` : ''}</div>`).join('');
-        }
+        // 경고는 하단 고정(criticalHints), 단순 참고 안내는 스크롤 안(infoHints)으로 분리
+        const allNotes = [...out.notes];
+        if (s.error) allNotes.unshift({ level: 'error', critical: true, text: s.error });
+        if (s.restored) allNotes.unshift({ level: 'info', critical: true, text: '창을 닫기 전에 고치던 내용을 불러왔어요.', act: ['discard-draft', '버리고 처음부터'] });
+        const criticalList = allNotes.filter(n => n.critical || n.level === 'error' || n.level === 'warn');
+        const infoList = allNotes.filter(n => !criticalList.includes(n));
+        const renderHints = list => list.map(n => `<div class="hint is-${n.level}">${n.level === 'info' ? icon.info : icon.warn}<span class="fill">${esc(n.text)}</span>${n.act ? `<button class="button is-mini" data-do="${n.act[0]}">${esc(n.act[1])}</button>` : ''}</div>`).join('');
+        const critBox = box.querySelector('[data-critical-hints]');
+        if (critBox) critBox.innerHTML = renderHints(criticalList);
+        const infoBox = box.querySelector('[data-hints]');
+        if (infoBox) infoBox.innerHTML = renderHints(infoList);
 
         const pre = box.querySelector('[data-payload]');
         if (pre) {
-            const quality = v5() ? Nai.V5_QUALITY[s.gen.qualityV5] : s.gen.qualityV45 !== false ? '(서버가 퀄리티 태그 추가)' : '';
+            const quality = v5() ? Nai.V5_QUALITY[s.gen.qualityV5] : s.gen.qualityV45 !== false ? '(서버가 very aesthetic, masterpiece, no text 추가)' : '';
+            const specLine = Nai.formatGen(s.gen, s.model, { short: false });
             pre.innerHTML = [
-                `<span class="key">base_caption</span>\n${esc(out.base)}${quality ? `\n<span class="dim">+ ${esc(quality)}</span>` : ''}`,
-                ...out.chars.map((c, i) => `<span class="key">char_captions[${i}] · ${esc(c.name)}</span> <span class="dim">(${c.center.x}, ${c.center.y})</span>\n${esc(c.prompt)}${c.uc ? `\n<span class="dim">UC: ${esc(c.uc)}</span>` : ''}`),
-                `<span class="key">negative</span>\n${esc(Nai.negative(out.baseNeg, s.model, s.gen.ucPreset))}`
+                `<span class="key">NAI 요청 옵션</span>\n${esc(specLine)} · 좌표 전송 ${Boolean(s.gen.useCoords) && out.chars.length > 1 ? 'ON' : 'OFF'} · 시드 ${esc(s.gen.seed || '랜덤')}`,
+                `<span class="key">base_caption</span> <span class="dim">(${b.base}${b.quality ? ` + 퀄리티 ${b.quality}` : ''} 토큰)</span>\n${esc(out.base)}${quality ? `\n<span class="dim">+ ${esc(quality)}</span>` : ''}`,
+                ...out.chars.map((c, i) => `<span class="key">char_captions[${i}] · ${esc(c.name)}</span> <span class="dim">(${c.center.x}, ${c.center.y}) · ${c.tokens} 토큰</span>\n${esc(c.prompt)}${c.uc ? `\n<span class="dim">UC (${c.ucTokens} 토큰): ${esc(c.uc)}</span>` : ''}`),
+                `<span class="key">negative_prompt</span> <span class="dim">(${b.neg.fullBase} 토큰 · ${esc(Nai.UC_NAMES[ucId])} UC 포함)</span>\n${esc(Nai.negative(out.baseNeg, s.model, s.gen.ucPreset))}`
             ].join('\n\n');
         }
     }
@@ -413,10 +602,23 @@ const Studio = (() => {
                 if (t.dataset.bind.startsWith('style.')) s.styleEdited = true;
                 if (t.tagName === 'TEXTAREA') grow(t);
                 update();
+            } else if (t.dataset.gen && 'num' in t.dataset) {
+                const num = Number(t.value);
+                if (Number.isFinite(num) && t.value.trim() !== '') {
+                    s.gen[t.dataset.gen] = num;
+                    s.dirty = true;
+                    update();
+                }
             } else if ('request' in t.dataset) {
                 s.request = t.value;
             } else if ('seed' in t.dataset) {
                 s.gen.seed = t.value.replace(/\D/g, '');
+                if (s.gen.seed && !s.seedLocked) {
+                    s.seedLocked = true;
+                    const lockBtn = s.win.body.querySelector('.seed-lock');
+                    if (lockBtn) { lockBtn.classList.add('is-on'); lockBtn.innerHTML = icon.lock; }
+                }
+                update();
             }
         });
         el.addEventListener('change', ev => {
@@ -424,32 +626,21 @@ const Studio = (() => {
             const t = ev.target;
             if ('model' in t.dataset) {
                 s.model = t.value;
-                Prefs.edit(d => { d.model = t.value; });
+                s.dirty = true;
                 draw();
             } else if ('para' in t.dataset) {
                 s.state.paragraph = Number(t.value);
                 draw();
             } else if ('uc' in t.dataset) {
                 s.gen.ucPreset = Number(t.value);
-                Prefs.edit(d => { d.gen.ucPreset = Number(t.value); });
+                s.dirty = true;
                 update();
             } else if (t.dataset.gen) {
                 const key = t.dataset.gen;
                 const val = 'num' in t.dataset ? Number(t.value) : t.value;
                 s.gen[key] = val;
-                Prefs.edit(d => { d.gen[key] = val; });
-                const sum = s.win.body.querySelector('[data-gen-sum]');
-                if (sum) {
-                    const cfg = v5() ? s.gen.scaleV5 : s.gen.scaleV45;
-                    const sName = (SAMPLERS.find(([k]) => k === s.gen.sampler)?.[1] || s.gen.sampler).replace('Ancestral', 'A');
-                    sum.textContent = `${s.gen.steps}스텝 · CFG ${cfg} · ${sName}`;
-                }
+                s.dirty = true;
                 update();
-            } else if (t.dataset.sw === 'qualityV45' || t.dataset.sw === 'useCoords') {
-                const key = t.dataset.sw;
-                s.gen[key] = t.checked;
-                Prefs.edit(d => { d.gen[key] = t.checked; });
-                draw();
             } else if (t.dataset.sw?.startsWith('char')) {
                 s.state.chars[Number(t.dataset.sw.slice(4))].enabled = t.checked;
                 draw();
@@ -457,8 +648,6 @@ const Studio = (() => {
         });
         el.addEventListener('toggle', ev => {
             if (!s || !ev.target.matches?.('details.more')) return;
-            const which = ev.target.dataset.more;
-            if (which === 'gen') { s.showGen = ev.target.open; return; }
             if (s.showMore !== ev.target.open) { s.showMore = ev.target.open; draw(); }
         }, true);
         el.addEventListener('keydown', ev => {
@@ -481,10 +670,7 @@ const Studio = (() => {
     function pickSegment(name, v) {
         if (name === 'size') {
             s.gen.size = v;
-            Prefs.edit(d => { d.gen.size = v; });
-        } else if (name === 'qualityV5') {
-            s.gen.qualityV5 = v;
-            Prefs.edit(d => { d.gen.qualityV5 = v; });
+            s.dirty = true;
         } else if (name === 'camera') {
             Prefs.edit(d => {
                 if (s.roomId) Prefs.room(d, s.roomId).camera = v;
@@ -502,7 +688,13 @@ const Studio = (() => {
             });
         } else if (name.startsWith('pos')) {
             const c = s.state.chars[Number(name.slice(3))];
-            c.position = c.position === v ? null : v;
+            if (!s.gen.useCoords) {
+                s.gen.useCoords = true;
+                c.position = v;
+            } else {
+                c.position = c.position === v ? null : v;
+            }
+            s.dirty = true;
         }
         draw();
     }
@@ -512,12 +704,58 @@ const Studio = (() => {
     const actions = {
         settings: () => Settings.open(),
         gallery: () => Gallery.open(),
+        'refresh-anlas': () => refreshAnlas(true),
         cancel: () => s.controller?.abort(),
         generate: () => generate(),
         refine: () => refine(false),
         'refine-go': () => refine(true),
         reanalyze: () => reanalyze(),
         'reanalyze-fresh': () => analyze(),
+        'toggle-style': () => { s.showStyle = !s.showStyle; draw(); },
+        'toggle-qv45': () => { s.gen.qualityV45 = s.gen.qualityV45 === false; s.dirty = true; draw(); },
+        'toggle-coords': () => { s.gen.useCoords = !s.gen.useCoords; s.dirty = true; draw(); },
+        'save-gen': () => {
+            Prefs.edit(d => {
+                d.model = s.model;
+                for (const k of GEN_COMPARE_KEYS) d.gen[k] = s.gen[k];
+            });
+            update();
+            Kit.toast({ title: 'NAI 생성 옵션을 기본값으로 저장했어요', kind: 'ok', body: Nai.formatGen(s.gen, s.model, { short: true }) });
+        },
+        'reset-gen': () => {
+            const p = Prefs.get();
+            s.model = p.model;
+            for (const k of GEN_COMPARE_KEYS) s.gen[k] = p.gen[k];
+            paintHeaderRight();
+            draw();
+            Kit.toast({ title: '기본 생성 옵션으로 되돌렸어요' });
+        },
+        'toggle-seed-lock': () => {
+            if (s.seedLocked) {
+                s.seedLocked = false;
+                s.gen.seed = '';
+            } else {
+                s.seedLocked = true;
+                if (!s.gen.seed) {
+                    const shot = shotInView();
+                    if (shot?.seed) s.gen.seed = String(shot.seed);
+                }
+            }
+            draw();
+        },
+        'lock-shot-seed': () => {
+            const shot = shotInView();
+            if (!shot) return;
+            if (s.seedLocked && String(s.gen.seed) === String(shot.seed)) {
+                s.seedLocked = false;
+                s.gen.seed = '';
+            } else {
+                s.seedLocked = true;
+                s.gen.seed = String(shot.seed);
+                Kit.toast({ title: `시드 ${shot.seed} 고정됨`, kind: 'ok', body: '이제 태그만 바꿔 생성해도 구도가 유지돼요.' });
+            }
+            draw();
+        },
         'save-style': () => {
             const { pos, neg } = s.state.style;
             const sid = Site.storyPeek().id;
@@ -526,12 +764,13 @@ const Studio = (() => {
                 if (sid && d.storyStyle?.[sid]) delete d.storyStyle[sid];
             });
             s.styleEdited = false;
+            update();
             Kit.toast({ title: '기본 스타일로 저장했어요', kind: 'ok', body: '앞으로 모든 장면의 베이스 맨 앞에 들어가요.' });
         },
         preset: btn => {
             const p = Prefs.get();
             const saved = p.presets.length
-                ? p.presets.map(x => ({ label: x.name, sub: x.pos.slice(0, 60), value: x }))
+                ? p.presets.map(x => ({ label: `${x.name} (${Tags.tokens(x.pos)}토큰)`, sub: x.pos.slice(0, 60), value: x }))
                 : [{ label: '저장된 프리셋 없음', sub: '설정 → 스타일에서 만들 수 있어요', value: null }];
             Kit.menu(btn, [{ header: '스타일 프리셋' }, ...saved, { sep: true }, { label: '설정의 기본 스타일 불러오기', value: 'default' }, { label: '지금 스타일을 새 프리셋으로 저장…', value: 'new' }], async ({ value }) => {
                 if (!value) return;
@@ -540,6 +779,7 @@ const Studio = (() => {
                     if (!name) return;
                     const { pos, neg } = s.state.style;
                     Prefs.edit(d => { d.presets.push({ id: Prefs.newId('ps'), name: name.trim().slice(0, 40), pos, neg }); });
+                    update();
                     Kit.toast({ title: '프리셋 저장', kind: 'ok', body: name });
                     return;
                 }
@@ -558,7 +798,7 @@ const Studio = (() => {
             const here = new Set(s.state.chars.map(c => c.id));
             const inRoom = Prefs.activeCharIds(s.roomId, p);
             const left = p.characters.filter(c => !here.has(c.id));
-            const items = left.length ? [{ header: '등록 인물' }, ...left.map(c => ({ label: c.name, sub: inRoom.has(c.id) ? '이 방에서 사용 중' : '다른 방 인물', value: c }))] : [];
+            const items = left.length ? [{ header: '등록 인물' }, ...left.map(c => ({ label: `${c.name} (${Tags.tokens(Tags.join([c.look, c.outfit]))}토큰)`, sub: inRoom.has(c.id) ? '이 방에서 사용 중' : '다른 방 인물', value: c }))] : [];
             Kit.menu(btn, [...items, { sep: true }, { label: '빈 엑스트라 칸', value: 'extra' }], ({ value }) => {
                 const base = { aliases: [], action: '', caption: '', position: null, enabled: true };
                 if (value === 'extra') s.state.chars.push({ ...base, id: `extra${Date.now()}`, source: 'extra', name: `엑스트라 ${s.state.chars.length + 1}`, look: '', uc: '' });
@@ -568,9 +808,21 @@ const Studio = (() => {
         },
         'discard-draft': () => {
             drafts.delete(s.messageKey);
-            Object.assign(s, { restored: false, dirty: false });
+            const p = Prefs.get();
+            Object.assign(s, { restored: false, dirty: false, model: p.model, gen: { ...p.gen, seed: '' }, seedLocked: false });
+            paintHeaderRight();
             const shown = s.rec?.history?.[s.rec.index];
-            if (shown) { s.state = Engine.copy(shown.state); draw(); } else { s.state = null; draw(); analyze(); }
+            if (shown) {
+                s.state = Engine.copy(shown.state);
+                if (shown.model && Models.ALL[shown.model]) s.model = shown.model;
+                if (shown.gen) s.gen = { ...s.gen, ...shown.gen, seed: '' };
+                paintHeaderRight();
+                draw();
+            } else {
+                s.state = null;
+                draw();
+                analyze();
+            }
         },
         adopt: btn => {
             const c = s.state.chars[Number(btn.dataset.i)];
@@ -593,11 +845,14 @@ const Studio = (() => {
             const sorted = [...p.characters].sort((a, b) => Number(inRoom.has(b.id)) - Number(inRoom.has(a.id)));
             const items = [
                 { header: '기존 캐릭터로 교체 (행동·표정 유지)' },
-                ...sorted.map(c => ({
-                    label: c.name || '(이름 없음)',
-                    sub: `${inRoom.has(c.id) ? '이 방 · ' : ''}${Tags.join([c.look, c.outfit]).slice(0, 56)}`,
-                    value: c
-                }))
+                ...sorted.map(c => {
+                    const joined = Tags.join([c.look, c.outfit]);
+                    return {
+                        label: `${c.name || '(이름 없음)'} (${Tags.tokens(joined)}토큰)`,
+                        sub: `${inRoom.has(c.id) ? '이 방 · ' : ''}${joined.slice(0, 56)}`,
+                        value: c
+                    };
+                })
             ];
             Kit.menu(btn, items, ({ value }) => {
                 if (!value) return;
@@ -640,15 +895,20 @@ const Studio = (() => {
             const shot = shotInView();
             if (!shot) return;
             s.state = Engine.copy(shot.state);
+            if (shot.model && Models.ALL[shot.model]) s.model = shot.model;
+            if (shot.gen) s.gen = { ...s.gen, ...shot.gen, seed: s.seedLocked ? s.gen.seed : '' };
             s.styleEdited = true;
+            paintHeaderRight();
             draw();
-            Kit.toast({ title: '그 그림의 프롬프트를 불러왔어요' });
+            Kit.toast({ title: '프롬프트와 NAI 생성 옵션을 불러왔어요', kind: 'ok', body: Nai.formatGen(s.gen, s.model, { short: true }) });
         },
         'reuse-seed': () => {
             const shot = shotInView();
             if (!shot) return;
             s.gen.seed = String(shot.seed);
+            s.seedLocked = true;
             draw();
+            Kit.toast({ title: `시드 ${shot.seed} 고정됨`, kind: 'ok' });
         },
         'delete-view': async btn => {
             if (Kit.confirmTap(btn, '삭제')) await Engine.removeShot(s.roomId, s.messageKey, s.view);
@@ -671,7 +931,13 @@ const Studio = (() => {
         const p = Prefs.get();
         const curStyle = Prefs.styleFor('', p);
         let changed = false;
-        if (p.model !== s.model) { s.model = p.model; changed = true; }
+        // 이 창에서 아직 옵션을 따로 안 건드렸을 때만 전역 설정 변경을 따라간다
+        if (!s.dirty) {
+            if (p.model !== s.model) { s.model = p.model; changed = true; }
+            for (const k of GEN_COMPARE_KEYS) {
+                if (s.gen[k] !== p.gen[k]) { s.gen[k] = p.gen[k]; changed = true; }
+            }
+        }
         const focused = s.win.el.getRootNode().activeElement;
         const editingStyle = focused && s.win.el.contains(focused) && focused.dataset?.bind?.startsWith('style.');
         if (s.state && !editingStyle && (curStyle.pos !== s.state.style.pos || curStyle.neg !== s.state.style.neg)) {
@@ -679,13 +945,10 @@ const Studio = (() => {
             s.styleEdited = false;
             changed = true;
         }
-        if (p.gen.useCoords !== s.gen.useCoords) { s.gen.useCoords = p.gen.useCoords; changed = true; }
-        for (const k of ['steps', 'scaleV5', 'scaleV45', 'rescaleV5', 'rescaleV45', 'sampler', 'noise', 'qualityV45', 'qualityV5', 'ucPreset']) s.gen[k] = p.gen[k];
-        if (!changed) return;
-        const select = s.win.el.querySelector('[data-model]');
-        if (select) select.value = s.model;
+        if (!changed) { update(); return; }
+        paintHeaderRight();
         if (focused && s.win.el.contains(focused)) update(); else draw();   // 입력 중이면 통째로 다시 그리지 않는다
     }
 
-    return { open, recordChanged, prefsChanged };
+    return { open, recordChanged, prefsChanged, refreshAnlas };
 })();
