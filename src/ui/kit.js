@@ -16,13 +16,14 @@ const Kit = (() => {
         save: svg('<path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/>'),
         bin: svg('<path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/>'),
         pen: svg('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>'),
-        cog: svg('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'),
+        cog: svg('<circle cx="12" cy="12" r="3"/><path d="M12 2.5a1.6 1.6 0 0 1 1.6 1.3l.2 1.1a7.2 7.2 0 0 1 1.8.8l1-.6a1.6 1.6 0 0 1 2.2.6 1.6 1.6 0 0 1-.2 2.1l-.7.8c.3.6.6 1.2.7 1.8l1.1.2a1.6 1.6 0 0 1 0 3.2l-1.1.2a7.2 7.2 0 0 1-.7 1.8l.7.8a1.6 1.6 0 0 1-2 2.7l-1-.6a7.2 7.2 0 0 1-1.8.8l-.2 1.1a1.6 1.6 0 0 1-3.2 0l-.2-1.1a7.2 7.2 0 0 1-1.8-.8l-1 .6a1.6 1.6 0 0 1-2-2.7l.7-.8a7.2 7.2 0 0 1-.7-1.8l-1.1-.2a1.6 1.6 0 0 1 0-3.2l1.1-.2c.1-.6.4-1.2.7-1.8l-.7-.8a1.6 1.6 0 0 1 2-2.7l1 .6c.6-.3 1.2-.6 1.8-.8l.2-1.1A1.6 1.6 0 0 1 12 2.5z"/>'),
         close: svg('<path d="M6 6l12 12M18 6 6 18"/>', 'stroke-width="3"'),
         add: svg('<path d="M12 5v14M5 12h14"/>'),
         magic: svg('<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>'),
         info: svg('<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5v.5"/>'),
         warn: svg('<path d="M12 3 2 20h20z"/><path d="M12 10v4"/><path d="M12 17v.5"/>'),
         photo: svg('<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-8 8"/>'),
+        ref: svg('<rect x="3" y="6" width="14" height="14" rx="2"/><circle cx="7.8" cy="10.8" r="1.4"/><path d="m17 16-3.8-3.8L7 18.5"/><path d="M10 3h9a2 2 0 0 1 2 2v9"/>'),
         key: svg('<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9"/><path d="m17 6 3 3"/><path d="m15 8 2 2"/>'),
         person: svg('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>'),
         palette: svg('<path d="M12 3a9 9 0 0 0 0 18c1.5 0 2-1 2-2s-1-1.5-1-2.5 1-1.5 2-1.5h2a4 4 0 0 0 4-4c0-4.5-4-8-9-8z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10.5" cy="7" r="1"/><circle cx="15" cy="7.5" r="1"/>'),
@@ -93,6 +94,21 @@ const Kit = (() => {
     // 빨강 = 닫기, 노랑 = 모양만(접어 둘 곳이 없다), 초록 = 화면 가득 채우기
     const trafficLights = () => '<div class="traffic"><i class="t-close" data-light="close" role="button" aria-label="닫기" title="닫기"></i><i class="t-min" aria-hidden="true"></i><i class="t-zoom" data-light="zoom" role="button" aria-label="크게 보기" title="크게 보기"></i></div>';
 
+    const WIN_SIZE_KEY = 'cp_win_sizes_v1';
+    const WIN_MINS = { studio: [680, 460], settings: [560, 420], gallery: [560, 420] };
+    const RESIZE_DIRS = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
+
+    function loadWinSizes() {
+        try { return JSON.parse(localStorage.getItem(WIN_SIZE_KEY) || '{}') || {}; } catch (_) { return {}; }
+    }
+    function saveWinSize(id, w, h) {
+        try {
+            const all = loadWinSizes();
+            all[id] = { w: Math.round(w), h: Math.round(h) };
+            localStorage.setItem(WIN_SIZE_KEY, JSON.stringify(all));
+        } catch (_) { /* 저장소 차단 무시 */ }
+    }
+
     /** sidebar: 창 위 제목 줄 없이 몸통이 스스로 제목 줄을 그린다(설정 창). */
     function window_({ id, cls = '', title = '', sub = '', sidebar = false, onClose }) {
         mount();
@@ -107,13 +123,23 @@ const Kit = (() => {
         el.className = `window ${cls}`;
         el.setAttribute('role', 'dialog');
         el.setAttribute('aria-label', title);
+        const edges = RESIZE_DIRS.map(d => `<i class="win-edge is-${d}" data-resize="${d}"></i>`).join('');
         el.innerHTML = `${sidebar ? '' : `
             <header class="chrome" data-drag>
               <div class="chrome-l">${trafficLights()}</div>
               <div class="chrome-c"><b></b><small></small></div>
               <div class="chrome-r"></div>
-            </header>`}<div class="window-body"></div>`;
+            </header>`}<div class="window-body"></div>${edges}`;
         stage.append(scrim, el);
+
+        const [minW, minH] = WIN_MINS[id] || [360, 260];
+        if (innerWidth > 760) {
+            const saved = loadWinSizes()[id];
+            if (saved?.w && saved?.h) {
+                el.style.width = `${Math.max(minW, Math.min(innerWidth - 16, saved.w))}px`;
+                el.style.height = `${Math.max(minH, Math.min(innerHeight - 16, saved.h))}px`;
+            }
+        }
 
         const onKey = ev => {
             if (topWindow() !== win || ev.key !== 'Escape' || ev.target.closest?.('.popover')) return;
@@ -155,6 +181,7 @@ const Kit = (() => {
         scrim.addEventListener('click', () => win.close());
         document.addEventListener('keydown', onKey, true);
         dragByTitle(el);
+        resizeByEdges(el, id, minW, minH);
         requestAnimationFrame(() => {
             const r = el.getBoundingClientRect();
             el.style.left = `${Math.max(8, (innerWidth - r.width) / 2)}px`;
@@ -162,6 +189,68 @@ const Kit = (() => {
         });
         windows.set(id, win);
         return win;
+    }
+
+    function resizeByEdges(el, id, minW, minH) {
+        el.addEventListener('pointerdown', ev => {
+            const handle = ev.target.closest('[data-resize]');
+            if (!handle || ev.button !== 0 || el.classList.contains('is-zoomed') || innerWidth <= 760) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            const dir = handle.dataset.resize;
+            const start = el.getBoundingClientRect();
+            const sx = ev.clientX;
+            const sy = ev.clientY;
+            let moved = false;
+            try { handle.setPointerCapture(ev.pointerId); } catch (_) { /* 무시 */ }
+            el.classList.add('is-resizing');
+
+            const move = e => {
+                const dx = e.clientX - sx;
+                const dy = e.clientY - sy;
+                moved = true;
+                let left = start.left;
+                let top = start.top;
+                let width = start.width;
+                let height = start.height;
+
+                if (dir.includes('e')) {
+                    width = Math.min(innerWidth - start.left - 6, Math.max(minW, start.width + dx));
+                }
+                if (dir.includes('w')) {
+                    const maxLeft = start.right - minW;
+                    left = Math.max(6, Math.min(maxLeft, start.left + dx));
+                    width = start.right - left;
+                }
+                if (dir.includes('s')) {
+                    height = Math.min(innerHeight - start.top - 6, Math.max(minH, start.height + dy));
+                }
+                if (dir.includes('n')) {
+                    const maxTop = start.bottom - minH;
+                    top = Math.max(6, Math.min(maxTop, start.top + dy));
+                    height = start.bottom - top;
+                }
+
+                el.style.left = `${left}px`;
+                el.style.top = `${top}px`;
+                el.style.width = `${width}px`;
+                el.style.height = `${height}px`;
+            };
+
+            const up = () => {
+                el.classList.remove('is-resizing');
+                removeEventListener('pointermove', move);
+                removeEventListener('pointerup', up);
+                removeEventListener('pointercancel', up);
+                if (moved) {
+                    const r = el.getBoundingClientRect();
+                    saveWinSize(id, r.width, r.height);
+                }
+            };
+            addEventListener('pointermove', move);
+            addEventListener('pointerup', up);
+            addEventListener('pointercancel', up);
+        });
     }
 
     function dragByTitle(el) {

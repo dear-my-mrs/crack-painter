@@ -41,7 +41,7 @@ const Prefs = (() => {
             analyzer: { provider: 'gemini', geminiModel: 'gemini-3.7-flash', claudeModel: 'claude-sonnet-5-5', deepseekModel: 'deepseek-v4-flash', thinking: 'auto' },
             model: Models.DEFAULT,
             gen: { ...Nai.GEN_DEFAULTS },
-            style: { pos: '', neg: '' },
+            style: { pos: '', neg: '', refs: [] },
             presets: [],
             characters: [],
             rooms: {},
@@ -55,16 +55,30 @@ const Prefs = (() => {
 
     const list = v => (Array.isArray(v) ? v : []);
     const obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+    const normRefs = (arr, defs) => (typeof Refs !== 'undefined' ? Refs.list(arr, defs) : list(arr));
 
     function person(c) {
+        const id = String(c?.id || newId('ch'));
+        const name = String(c?.name || '').trim();
         const aliases = Array.isArray(c?.aliases) ? c.aliases : String(c?.aliases || '').split(',');
         return {
-            id: String(c?.id || newId('ch')),
-            name: String(c?.name || '').trim(),
+            id,
+            name,
             aliases: aliases.map(a => String(a).trim()).filter(Boolean),
             look: String(c?.look || ''),
             outfit: String(c?.outfit || ''),
-            uc: String(c?.uc || '')
+            uc: String(c?.uc || ''),
+            refs: normRefs(c?.refs, { mode: 'character', source: 'char', charId: id, name: name || '캐릭터' })
+        };
+    }
+
+    function presetItem(p) {
+        return {
+            id: String(p?.id || newId('ps')),
+            name: String(p?.name || '').trim(),
+            pos: String(p?.pos || ''),
+            neg: String(p?.neg || ''),
+            refs: normRefs(p?.refs, { mode: 'style', source: 'style' })
         };
     }
 
@@ -73,7 +87,8 @@ const Prefs = (() => {
         const s = obj(raw);
         const out = { ...d, ...s };
         for (const part of ['analyzer', 'gen', 'style', 'ui', 'scene', 'folder']) out[part] = { ...d[part], ...obj(s[part]) };
-        out.presets = list(s.presets);
+        out.style.refs = normRefs(s.style?.refs, { mode: 'style', source: 'style' });
+        out.presets = list(s.presets).map(presetItem);
         out.characters = list(s.characters).map(person);
         out.rooms = s.rooms && typeof s.rooms === 'object' ? s.rooms : {};
         out.storyChars = s.storyChars && typeof s.storyChars === 'object' ? s.storyChars : {};
@@ -132,15 +147,15 @@ const Prefs = (() => {
         return s.rooms[roomId];
     }
 
-    /** 현재 스토리(지정된 프리셋이 있으면 그것, 없으면 기본 스타일)의 스타일 */
+    /** 현재 스토리(지정된 프리셋이 있으면 그것, 없으면 기본 스타일)의 스타일 (+ 화풍 레퍼런스) */
     function styleFor(storyId = '', s = get()) {
         const sid = storyId || (typeof Site !== 'undefined' ? Site.storyPeek().id : '');
         const pid = sid ? s.storyStyle?.[sid] : '';
         if (pid) {
             const ps = s.presets.find(x => x.id === pid);
-            if (ps) return { pos: ps.pos || '', neg: ps.neg ?? s.style.neg ?? '' };
+            if (ps) return { pos: ps.pos || '', neg: ps.neg ?? s.style.neg ?? '', refs: normRefs(ps.refs, { mode: 'style', source: 'style' }) };
         }
-        return { pos: s.style.pos || '', neg: s.style.neg || '' };
+        return { pos: s.style.pos || '', neg: s.style.neg || '', refs: normRefs(s.style.refs, { mode: 'style', source: 'style' }) };
     }
 
     /** 방(및 같은 스토리 기본 캐스트)의 인물 켜기/끄기 */
@@ -174,7 +189,8 @@ const Prefs = (() => {
                         aliases: c.aliases.length ? c.aliases : prev.aliases,
                         look: c.look || prev.look,
                         outfit: c.outfit || prev.outfit,
-                        uc: c.uc || prev.uc
+                        uc: c.uc || prev.uc,
+                        refs: c.refs?.length ? c.refs : (prev.refs || [])
                     };
                     ids.push(prev.id);
                     updated += 1;
@@ -251,8 +267,13 @@ const Prefs = (() => {
                     const idx = draft.characters.findIndex(x => x.id === c.id || (c.name && x.name === c.name));
                     if (idx >= 0) {
                         const kept = draft.characters[idx].id;
+                        const prevRefs = draft.characters[idx].refs || [];
                         idMap.set(c.id, kept);
-                        draft.characters[idx] = { ...c, id: kept };
+                        draft.characters[idx] = {
+                            ...c,
+                            id: kept,
+                            refs: (c.refs?.length ? c.refs : prevRefs).map(r => ({ ...r, charId: kept }))
+                        };
                     } else {
                         idMap.set(c.id, c.id);
                         draft.characters.push(c);

@@ -18,6 +18,15 @@ const Studio = (() => {
     const swatch = i => `k-${i % 6}`;
 
     const GEN_COMPARE_KEYS = ['size', 'steps', 'scaleV5', 'scaleV45', 'rescaleV5', 'rescaleV45', 'sampler', 'noise', 'ucPreset', 'qualityV45', 'qualityV5', 'useCoords'];
+    const PANEL_W_KEY = 'cp_studio_panel_w';
+    const DEFAULT_PANEL_W = 484;
+
+    function loadPanelW() {
+        try { const n = Number(localStorage.getItem(PANEL_W_KEY)); return Number.isFinite(n) && n >= 360 ? n : 0; } catch (_) { return 0; }
+    }
+    function savePanelW(w) {
+        try { if (w) localStorage.setItem(PANEL_W_KEY, String(Math.round(w))); else localStorage.removeItem(PANEL_W_KEY); } catch (_) { /* 무시 */ }
+    }
 
     function isGenDirty() {
         if (!s) return false;
@@ -98,6 +107,8 @@ const Studio = (() => {
                 if (s === me) s = null;
             }
         });
+        const savedPanelW = loadPanelW();
+        if (savedPanelW) s.win.el.style.setProperty('--panel-w', `${savedPanelW}px`);
         paintHeaderRight();
         wire(s.win.el);
         refreshAnlas(false);
@@ -124,8 +135,12 @@ const Studio = (() => {
             draw();
         } else if (shots.length) {
             const shown = shots[me.rec.index];
+            const curStyle = Prefs.styleFor();
             me.state = Engine.copy(shown.state);
-            me.state.style = Prefs.styleFor();
+            me.state.style = { pos: curStyle.pos, neg: curStyle.neg };
+            me.state.refs = Array.isArray(shown.state?.refs)
+                ? Refs.syncStyle(shown.state.refs, curStyle.refs)
+                : Refs.collect(curStyle.refs, Prefs.get().characters.filter(c => (me.state.chars || []).some(sc => sc.id === c.id)));
             if (shown.model && Models.ALL[shown.model]) me.model = shown.model;
             if (shown.gen) me.gen = { ...me.gen, ...shown.gen, seed: '' };
             paintHeaderRight();
@@ -147,7 +162,14 @@ const Studio = (() => {
             const before = me.state;
             const next = await Engine.analyze(me.markdown, opts, me.controller.signal);
             if (s !== me) return;
-            if (before && me.styleEdited) next.style = before.style;   // 손본 스타일은 재분석해도 남긴다
+            if (before && me.styleEdited) {
+                next.style = before.style;   // 손본 스타일은 재분석해도 남긴다
+                next.refs = Refs.syncStyle(next.refs, (before.refs || []).filter(r => r.source === 'style'));
+            }
+            if (before?.refs?.length) {
+                const sceneOnly = before.refs.filter(r => r.source === 'scene');
+                if (sceneOnly.length) next.refs = [...(next.refs || []), ...sceneOnly];
+            }
             Object.assign(me, { state: next, request: '', dirty: true, restored: false });
         } catch (err) {
             if (s !== me) return;
@@ -240,7 +262,7 @@ const Studio = (() => {
         const st = s.state;
         s.win.title(st?.title || '삽화 스튜디오', subtitleText());
         const keepScroll = s.win.body.querySelector('.panel-scroll')?.scrollTop || 0;
-        s.win.body.innerHTML = `${stageHtml()}<div class="panel">${st ? `${naiBarHtml()}<div class="panel-scroll scroll">${panelHtml()}</div>${footHtml()}` : '<div class="panel-scroll"></div>'}</div>`;
+        s.win.body.innerHTML = `${stageHtml()}<div class="splitter" data-splitter title="드래그해 좌우 폭 조절 (더블클릭: 기본 폭)"></div><div class="panel">${st ? `${naiBarHtml()}<div class="panel-scroll scroll">${panelHtml()}</div>${footHtml()}` : '<div class="panel-scroll"></div>'}</div>`;
         const scroller = s.win.body.querySelector('.panel-scroll');
         if (scroller) scroller.scrollTop = keepScroll;
         loadImages();
@@ -279,6 +301,7 @@ const Studio = (() => {
             ${shots.map((x, i) => `<button class="thumb${i === s.view ? ' is-on' : ''}" data-thumb="${i}" title="${esc(`${i + 1}번째 · ${Nai.formatGen(x.gen, x.model, { short: true })} · seed ${x.seed}`)}"><img data-img="${esc(x.imageId)}" alt="">${i === s.rec.index ? `<span class="pin" title="채팅에 보이는 그림">${icon.pin}</span>` : ''}</button>`).join('')}
             <div class="strip-tools">
               <button class="iconbutton" data-do="show-in-chat" title="이 그림을 채팅에 표시"${s.view === s.rec.index ? ' disabled' : ''}>${icon.check}</button>
+              <button class="iconbutton" data-do="shot-to-ref" title="이 그림을 레퍼런스로 추가">${icon.ref}</button>
               <button class="iconbutton" data-do="load-prompt" title="이 그림의 프롬프트와 NAI 생성 옵션 불러오기">${icon.text}</button>
               <button class="iconbutton" data-do="reuse-seed" title="이 그림의 시드 고정해서 쓰기">${icon.dice}</button>
               <button class="iconbutton" data-do="delete-view" title="이 그림 삭제">${icon.bin}</button>
@@ -397,6 +420,8 @@ const Studio = (() => {
           </div>
         </div>
 
+        ${refsHtml(st)}
+
         <div class="caption"><span>캐릭터 프롬프트</span><span class="layer-hint">${icon.person}char_captions · 인물마다</span><span class="fill"></span><span class="tag" data-tok="chars"></span></div>
         <div class="card">
           ${st.chars.length ? st.chars.map(charHtml).join('') : '<div class="cell"><span class="cell-label dim">이 장면에는 인물 칸이 없어요. 배경만 그리거나 아래에서 추가하세요.</span></div>'}
@@ -414,6 +439,64 @@ const Studio = (() => {
 
         <div class="hints" data-hints></div>
         <details class="payload"><summary>${icon.chevron}실제로 보내는 내용 (NAI 요청 전문)</summary><pre data-payload></pre></details>`;
+    }
+
+    function refsHtml(st) {
+        const list = Refs.list(st.refs);
+        const modes = Refs.modesFor(s.model);
+        const shot = shotInView();
+        const items = list.length
+            ? `<div class="ref-list">${list.map((r, i) => {
+                const muted = Refs.isMutedByChar(r, st);
+                const off = r.enabled === false || muted;
+                const badge = r.source === 'style'
+                    ? '<span class="tag is-blue">화풍</span>'
+                    : r.source === 'char'
+                        ? '<span class="tag is-blue">인물</span>'
+                        : '<span class="tag">이 장면</span>';
+                return `
+                <div class="ref-item${off ? ' is-off' : ''}">
+                  <div class="ref-thumb" data-do="ref-zoom" data-i="${i}" title="클릭해 크게 보기">
+                    ${r.thumb ? `<img src="${esc(r.thumb)}" alt="">` : ''}
+                  </div>
+                  <div class="ref-body">
+                    <div class="ref-top">
+                      ${badge}
+                      <span class="ref-name" title="${esc(r.name)}">${esc(r.name || '레퍼런스')}</span>
+                      ${muted ? '<span class="tag">인물 꺼짐</span>' : ''}
+                      ${r.source === 'scene' ? `<button type="button" class="button is-ghost is-mini" data-do="ref-promote" data-i="${i}" title="기본 화풍이나 캐릭터 고정 레퍼런스로 저장">저장…</button>` : ''}
+                      ${Kit.toggle(`sref${i}`, r.enabled !== false)}
+                      <button type="button" class="iconbutton is-small" data-do="ref-del" data-i="${i}" title="이 장면에서 빼기">${icon.close}</button>
+                    </div>
+                    <div class="ref-controls">
+                      <select class="dropdown is-compact" data-sref-mode="${i}" title="레퍼런스 적용 범위">${Kit.options(modes, r.mode)}</select>
+                      <label class="ref-slider" title="강도 (Strength 0.05 ~ 1.00)"><span>강도</span>
+                        <input type="range" min="0.05" max="1" step="0.05" data-sref-num="${i}:strength" value="${esc(r.strength)}"><b>${Number(r.strength ?? 1).toFixed(2)}</b></label>
+                      <label class="ref-slider" title="충실도 (Fidelity 0.00 ~ 1.00)"><span>충실도</span>
+                        <input type="range" min="0" max="1" step="0.05" data-sref-num="${i}:fidelity" value="${esc(r.fidelity)}"><b>${Number(r.fidelity ?? 1).toFixed(2)}</b></label>
+                    </div>
+                  </div>
+                </div>`;
+            }).join('')}</div>`
+            : `<div class="ref-empty" data-do="ref-pick">${icon.ref}<span>이미지를 끌어다 놓거나 추가해 화풍·캐릭터 레퍼런스를 넣으세요 (사용 시 5 Anlas)</span></div>`;
+        return `
+        <div class="caption">
+          <span>레퍼런스 이미지</span>
+          <span class="layer-hint">${icon.ref}Precise Reference</span>
+          <span class="fill"></span>
+          <span class="tag" data-tok="refs"></span>
+        </div>
+        <div class="card ref-drop" data-ref-drop>
+          <div class="line" style="flex-wrap:wrap">
+            <button type="button" class="button is-mini" data-do="ref-pick">${icon.add}이미지 추가</button>
+            <button type="button" class="button is-ghost is-mini" data-do="ref-paste">${icon.paste}클립보드</button>
+            ${shot ? `<button type="button" class="button is-ghost is-mini" data-do="shot-to-ref" title="왼쪽에 보이는 지금 그림을 레퍼런스로 넣기">${icon.photo}지금 그림 넣기</button>` : ''}
+            <span class="fill"></span>
+            <button type="button" class="button is-ghost is-mini" data-do="ref-settings" title="설정에서 캐릭터·스타일별 기본 레퍼런스 관리">기본 관리</button>
+            <input type="file" accept="image/*" multiple data-ref-file class="hide">
+          </div>
+          ${items}
+        </div>`;
     }
 
     function charHtml(c, i) {
@@ -465,10 +548,12 @@ const Studio = (() => {
                 <input class="input is-num is-mono" data-seed placeholder="${esc(seedPlaceholder)}" title="시드 (비우면 랜덤)" value="${esc(s.gen.seed)}">
                 <button type="button" class="iconbutton is-small seed-lock${s.seedLocked ? ' is-on' : ''}" data-do="toggle-seed-lock" title="${s.seedLocked ? '시드 고정 해제 (랜덤으로 돌리기)' : '시드 고정 (같은 시드로 태그만 바꿔 생성)'}">${s.seedLocked ? icon.lock : icon.unlock}</button>
               </div>
-              <span class="fill"></span>
-              ${busy()
+              <div class="foot-go">
+                <span class="tag is-blue hide" data-foot-ref title="Precise Reference가 켜져 있어 NovelAI에서 생성당 5 Anlas가 쓰여요"></span>
+                ${busy()
                 ? '<button class="button is-large" data-do="cancel">취소</button>'
                 : `<button class="button is-primary is-large" data-do="generate">${icon.art}생성<span class="keys">${mac ? '⌘↵' : 'Ctrl+↵'}</span></button>`}
+              </div>
             </div>
           </div>`;
     }
@@ -497,6 +582,20 @@ const Studio = (() => {
         setBadgeState(baseEl, b.base + b.quality > b.limit, false);
         const charsEl = put('[data-tok="chars"]', `합계 ${b.chars} 토큰`);
         setBadgeState(charsEl, b.over, b.near);
+
+        const ri = out.refInfo || Refs.effective(s.state, s.model);
+        const refsEl = put('[data-tok="refs"]', ri.sent.length
+            ? `활성 ${ri.sent.length}/${ri.max}장 · 5 Anlas`
+            : ri.all.length ? `꺼짐 (0/${ri.all.length})` : `최대 ${ri.max}장`);
+        if (refsEl) {
+            refsEl.classList.toggle('is-blue', ri.sent.length > 0 && !ri.dropped);
+            setBadgeState(refsEl, false, ri.dropped > 0);
+        }
+        const footRef = box.querySelector('[data-foot-ref]');
+        if (footRef) {
+            footRef.classList.toggle('hide', ri.sent.length === 0);
+            footRef.textContent = ri.sent.length ? `레퍼런스 ${ri.sent.length} · 5 Anlas` : '';
+        }
 
         const ucId = Nai.ucPick(s.model, s.gen.ucPreset);
         const negEl = put('[data-tok="neg"]', `${Nai.UC_NAMES[ucId]} · ${b.neg.used} / ${b.neg.limit} 토큰`);
@@ -576,10 +675,14 @@ const Studio = (() => {
         if (pre) {
             const quality = v5() ? Nai.V5_QUALITY[s.gen.qualityV5] : s.gen.qualityV45 !== false ? '(서버가 very aesthetic, masterpiece, no text 추가)' : '';
             const specLine = Nai.formatGen(s.gen, s.model, { short: false });
+            const refSummary = out.refs?.length
+                ? [`<span class="key">director_reference</span> <span class="dim">(${out.refs.length}장 · 5 Anlas)</span>\n${out.refs.map((r, i) => `[${i}] ${esc(r.name)} · mode=${esc(r.mode)} · strength=${r.strength} · fidelity=${r.fidelity} (secondary=${Math.round((1 - r.fidelity) * 100) / 100})`).join('\n')}`]
+                : [];
             pre.innerHTML = [
-                `<span class="key">NAI 요청 옵션</span>\n${esc(specLine)} · 좌표 전송 ${Boolean(s.gen.useCoords) && out.chars.length > 1 ? 'ON' : 'OFF'} · 시드 ${esc(s.gen.seed || '랜덤')}`,
+                `<span class="key">NAI 요청 옵션</span>\n${esc(specLine)} · 좌표 전송 ${Boolean(s.gen.useCoords) && out.chars.length > 1 ? 'ON' : 'OFF'} · 레퍼런스 ${out.refs?.length || 0}장 · 시드 ${esc(s.gen.seed || '랜덤')}`,
                 `<span class="key">base_caption</span> <span class="dim">(${b.base}${b.quality ? ` + 퀄리티 ${b.quality}` : ''} 토큰)</span>\n${esc(out.base)}${quality ? `\n<span class="dim">+ ${esc(quality)}</span>` : ''}`,
                 ...out.chars.map((c, i) => `<span class="key">char_captions[${i}] · ${esc(c.name)}</span> <span class="dim">(${c.center.x}, ${c.center.y}) · ${c.tokens} 토큰</span>\n${esc(c.prompt)}${c.uc ? `\n<span class="dim">UC (${c.ucTokens} 토큰): ${esc(c.uc)}</span>` : ''}`),
+                ...refSummary,
                 `<span class="key">negative_prompt</span> <span class="dim">(${b.neg.fullBase} 토큰 · ${esc(Nai.UC_NAMES[ucId])} UC 포함)</span>\n${esc(Nai.negative(out.baseNeg, s.model, s.gen.ucPreset))}`
             ].join('\n\n');
         }
@@ -607,6 +710,17 @@ const Studio = (() => {
                 if (Number.isFinite(num) && t.value.trim() !== '') {
                     s.gen[t.dataset.gen] = num;
                     s.dirty = true;
+                    update();
+                }
+            } else if (t.dataset.srefNum) {
+                const [idxStr, field] = t.dataset.srefNum.split(':');
+                const val = Number(t.value);
+                const item = s.state?.refs?.[Number(idxStr)];
+                if (item && Number.isFinite(val)) {
+                    item[field] = val;
+                    s.dirty = true;
+                    const bEl = t.parentElement?.querySelector('b');
+                    if (bEl) bEl.textContent = val.toFixed(2);
                     update();
                 }
             } else if ('request' in t.dataset) {
@@ -643,8 +757,74 @@ const Studio = (() => {
                 update();
             } else if (t.dataset.sw?.startsWith('char')) {
                 s.state.chars[Number(t.dataset.sw.slice(4))].enabled = t.checked;
+                s.dirty = true;
                 draw();
+            } else if (t.dataset.sw?.startsWith('sref')) {
+                const item = s.state?.refs?.[Number(t.dataset.sw.slice(4))];
+                if (item) { item.enabled = t.checked; s.dirty = true; draw(); }
+            } else if ('srefMode' in t.dataset) {
+                const item = s.state?.refs?.[Number(t.dataset.srefMode)];
+                if (item) { item.mode = t.value; s.dirty = true; update(); }
+            } else if ('refFile' in t.dataset) {
+                const files = Array.from(t.files || []).filter(Refs.isImageFile);
+                t.value = '';
+                if (files.length) addStudioRefs(files);
             }
+        });
+        el.addEventListener('pointerdown', ev => {
+            const split = ev.target.closest?.('[data-splitter]');
+            if (!split || !s || ev.button !== 0 || innerWidth <= 760) return;
+            ev.preventDefault();
+            try { split.setPointerCapture(ev.pointerId); } catch (_) { /* 무시 */ }
+            split.classList.add('is-dragging');
+            let lastW = 0;
+            const move = e => {
+                if (!s?.win) return;
+                const r = s.win.el.getBoundingClientRect();
+                const maxW = Math.max(380, r.width - 250);
+                lastW = Math.round(Math.min(maxW, Math.max(360, r.right - e.clientX)));
+                s.win.el.style.setProperty('--panel-w', `${lastW}px`);
+            };
+            const up = () => {
+                split.classList.remove('is-dragging');
+                removeEventListener('pointermove', move);
+                removeEventListener('pointerup', up);
+                removeEventListener('pointercancel', up);
+                if (lastW) savePanelW(lastW);
+            };
+            addEventListener('pointermove', move);
+            addEventListener('pointerup', up);
+            addEventListener('pointercancel', up);
+        });
+        el.addEventListener('dblclick', ev => {
+            if (!ev.target.closest?.('[data-splitter]') || !s?.win) return;
+            s.win.el.style.setProperty('--panel-w', `${DEFAULT_PANEL_W}px`);
+            savePanelW(0);
+        });
+        el.addEventListener('dragover', ev => {
+            const drop = ev.target.closest?.('[data-ref-drop]');
+            if (!drop) return;
+            ev.preventDefault();
+            drop.classList.add('is-dragover');
+        });
+        el.addEventListener('dragleave', ev => {
+            const drop = ev.target.closest?.('[data-ref-drop]');
+            if (drop && !drop.contains(ev.relatedTarget)) drop.classList.remove('is-dragover');
+        });
+        el.addEventListener('drop', ev => {
+            const drop = ev.target.closest?.('[data-ref-drop]');
+            if (!drop) return;
+            ev.preventDefault();
+            drop.classList.remove('is-dragover');
+            const files = Array.from(ev.dataTransfer?.files || []).filter(Refs.isImageFile);
+            if (files.length) addStudioRefs(files);
+        });
+        el.addEventListener('paste', ev => {
+            if (!s?.state) return;
+            const files = Array.from(ev.clipboardData?.files || []).filter(Refs.isImageFile);
+            if (!files.length) return;
+            ev.preventDefault();
+            addStudioRefs(files);
         });
         el.addEventListener('toggle', ev => {
             if (!s || !ev.target.matches?.('details.more')) return;
@@ -697,6 +877,35 @@ const Studio = (() => {
             s.dirty = true;
         }
         draw();
+    }
+
+    async function addStudioRefs(blobs, opts = {}) {
+        if (!s?.state) return;
+        const arr = Array.from(blobs || []).filter(Boolean);
+        if (!arr.length) return;
+        const max = Refs.maxFor(s.model);
+        const cur = Refs.list(s.state.refs);
+        if (cur.length >= max) {
+            Kit.toast({ title: `${Models.get(s.model).label}에서는 레퍼런스를 최대 ${max}장까지 넣을 수 있어요`, kind: 'err' });
+            return;
+        }
+        try {
+            const added = [];
+            for (const b of arr.slice(0, max - cur.length)) {
+                added.push(await Refs.ingest(b, {
+                    name: opts.name || b.name || '장면 레퍼런스',
+                    mode: opts.mode || 'character&style',
+                    source: 'scene'
+                }));
+            }
+            if (!s?.state || !added.length) return;
+            s.state.refs = [...cur, ...added];
+            s.dirty = true;
+            draw();
+            Kit.toast({ title: `레퍼런스 ${added.length}장 추가했어요`, kind: 'ok', body: '강도·충실도를 조절하거나 「저장…」으로 캐릭터·화풍 기본값으로 등록할 수 있어요.' });
+        } catch (err) {
+            Engine.report(err, '레퍼런스 추가 실패');
+        }
     }
 
     const shotInView = () => s.rec?.history?.[s.view];
@@ -758,9 +967,10 @@ const Studio = (() => {
         },
         'save-style': () => {
             const { pos, neg } = s.state.style;
+            const styleRefs = Refs.list(s.state.refs).filter(r => r.source === 'style');
             const sid = Site.storyPeek().id;
             Prefs.edit(d => {
-                d.style = { pos, neg };
+                d.style = { pos, neg, refs: styleRefs.length ? styleRefs : (d.style.refs || []) };
                 if (sid && d.storyStyle?.[sid]) delete d.storyStyle[sid];
             });
             s.styleEdited = false;
@@ -770,7 +980,7 @@ const Studio = (() => {
         preset: btn => {
             const p = Prefs.get();
             const saved = p.presets.length
-                ? p.presets.map(x => ({ label: `${x.name} (${Tags.tokens(x.pos)}토큰)`, sub: x.pos.slice(0, 60), value: x }))
+                ? p.presets.map(x => ({ label: `${x.name} (${Tags.tokens(x.pos)}토큰${x.refs?.length ? ` · 레퍼런스 ${x.refs.length}` : ''})`, sub: x.pos.slice(0, 60), value: x }))
                 : [{ label: '저장된 프리셋 없음', sub: '설정 → 스타일에서 만들 수 있어요', value: null }];
             Kit.menu(btn, [{ header: '스타일 프리셋' }, ...saved, { sep: true }, { label: '설정의 기본 스타일 불러오기', value: 'default' }, { label: '지금 스타일을 새 프리셋으로 저장…', value: 'new' }], async ({ value }) => {
                 if (!value) return;
@@ -778,18 +988,23 @@ const Studio = (() => {
                     const name = await Kit.ask(btn, { title: '새 스타일 프리셋', placeholder: '이름 · 예: 수채화 kawacy' });
                     if (!name) return;
                     const { pos, neg } = s.state.style;
-                    Prefs.edit(d => { d.presets.push({ id: Prefs.newId('ps'), name: name.trim().slice(0, 40), pos, neg }); });
+                    const styleRefs = Refs.list(s.state.refs).filter(r => r.source === 'style');
+                    Prefs.edit(d => { d.presets.push({ id: Prefs.newId('ps'), name: name.trim().slice(0, 40), pos, neg, refs: styleRefs }); });
                     update();
                     Kit.toast({ title: '프리셋 저장', kind: 'ok', body: name });
                     return;
                 }
                 if (value === 'default') {
-                    s.state.style = Prefs.styleFor();
+                    const cur = Prefs.styleFor();
+                    s.state.style = { pos: cur.pos, neg: cur.neg };
+                    s.state.refs = Refs.syncStyle(s.state.refs, cur.refs);
                     s.styleEdited = false;
                 } else {
                     s.state.style = { pos: value.pos, neg: value.neg ?? s.state.style.neg };
+                    s.state.refs = Refs.syncStyle(s.state.refs, value.refs);
                     s.styleEdited = true;
                 }
+                s.dirty = true;
                 draw();
             });
         },
@@ -798,11 +1013,16 @@ const Studio = (() => {
             const here = new Set(s.state.chars.map(c => c.id));
             const inRoom = Prefs.activeCharIds(s.roomId, p);
             const left = p.characters.filter(c => !here.has(c.id));
-            const items = left.length ? [{ header: '등록 인물' }, ...left.map(c => ({ label: `${c.name} (${Tags.tokens(Tags.join([c.look, c.outfit]))}토큰)`, sub: inRoom.has(c.id) ? '이 방에서 사용 중' : '다른 방 인물', value: c }))] : [];
+            const items = left.length ? [{ header: '등록 인물' }, ...left.map(c => ({ label: `${c.name} (${Tags.tokens(Tags.join([c.look, c.outfit]))}토큰${c.refs?.length ? ` · 레퍼런스 ${c.refs.length}` : ''})`, sub: inRoom.has(c.id) ? '이 방에서 사용 중' : '다른 방 인물', value: c }))] : [];
             Kit.menu(btn, [...items, { sep: true }, { label: '빈 엑스트라 칸', value: 'extra' }], ({ value }) => {
                 const base = { aliases: [], action: '', caption: '', position: null, enabled: true };
-                if (value === 'extra') s.state.chars.push({ ...base, id: `extra${Date.now()}`, source: 'extra', name: `엑스트라 ${s.state.chars.length + 1}`, look: '', uc: '' });
-                else if (value?.id) s.state.chars.push({ ...base, id: value.id, source: 'saved', name: value.name, aliases: value.aliases, look: Tags.join([value.look, value.outfit]), uc: value.uc });
+                if (value === 'extra') {
+                    s.state.chars.push({ ...base, id: `extra${Date.now()}`, source: 'extra', name: `엑스트라 ${s.state.chars.length + 1}`, look: '', uc: '' });
+                } else if (value?.id) {
+                    s.state.chars.push({ ...base, id: value.id, source: 'saved', name: value.name, aliases: value.aliases, look: Tags.join([value.look, value.outfit]), uc: value.uc });
+                    s.state.refs = Refs.syncChar(s.state.refs, '', value);
+                }
+                s.dirty = true;
                 draw();
             });
         },
@@ -856,6 +1076,7 @@ const Studio = (() => {
             ];
             Kit.menu(btn, items, ({ value }) => {
                 if (!value) return;
+                const oldId = slot.source === 'saved' ? slot.id : '';
                 Object.assign(slot, {
                     id: value.id,
                     source: 'saved',
@@ -864,6 +1085,7 @@ const Studio = (() => {
                     look: Tags.join([value.look, value.outfit]),
                     uc: value.uc || ''
                 });
+                s.state.refs = Refs.syncChar(s.state.refs, oldId, value);
                 s.dirty = true;
                 draw();
                 Kit.toast({ title: `'${value.name}' 외형을 불러왔어요`, kind: 'ok' });
@@ -876,7 +1098,77 @@ const Studio = (() => {
             try { await navigator.clipboard.writeText(text); } catch (_) { /* 무시 */ }
             Kit.toast({ title: `'${c.name || '인물'}' 복사했어요`, kind: 'ok', body: '설정 → 캐릭터 → 붙여넣기로 바로 등록할 수 있어요.' });
         },
-        'remove-char': btn => { s.state.chars.splice(Number(btn.dataset.i), 1); draw(); },
+        'remove-char': btn => {
+            const [removed] = s.state.chars.splice(Number(btn.dataset.i), 1);
+            if (removed?.source === 'saved' && removed.id) s.state.refs = Refs.syncChar(s.state.refs, removed.id, null);
+            s.dirty = true;
+            draw();
+        },
+        'ref-pick': () => s.win?.body.querySelector('[data-ref-file]')?.click(),
+        'ref-paste': async () => {
+            try {
+                const blobs = await Refs.readClipboardImages();
+                if (!blobs.length) { Kit.toast({ title: '클립보드에 이미지가 없어요', body: '이미지를 복사한 뒤 다시 누르거나 파일을 끌어다 놓아 주세요.' }); return; }
+                await addStudioRefs(blobs);
+            } catch (e) {
+                Kit.toast({ title: '클립보드 이미지를 읽지 못했어요', kind: 'err', body: String(e?.message || e) });
+            }
+        },
+        'shot-to-ref': async () => {
+            const shot = shotInView();
+            if (!shot) return;
+            const blob = await Vault.image(shot.imageId);
+            if (!blob) { Kit.toast({ title: '그림 원본을 찾지 못했어요', kind: 'err' }); return; }
+            await addStudioRefs([blob], { name: s.state?.title || `시드 ${shot.seed}`, mode: 'character&style' });
+        },
+        'ref-del': btn => {
+            const idx = Number(btn.dataset.i);
+            s.state.refs = Refs.list(s.state.refs).filter((_, j) => j !== idx);
+            s.dirty = true;
+            draw();
+        },
+        'ref-zoom': async btn => {
+            const r = s.state?.refs?.[Number(btn.dataset.i)];
+            if (!r) return;
+            const url = (r.imageId && await Engine.imageUrl(r.imageId)) || r.thumb;
+            if (url) Kit.lightbox(url);
+        },
+        'ref-settings': () => Settings.open('style'),
+        'ref-promote': btn => {
+            const idx = Number(btn.dataset.i);
+            const r = s.state?.refs?.[idx];
+            if (!r) return;
+            const p = Prefs.get();
+            const savedSlots = (s.state.chars || []).filter(c => c.source === 'saved' && p.characters.some(x => x.id === c.id));
+            const others = p.characters.filter(x => !savedSlots.some(c => c.id === x.id));
+            const charChoices = [
+                ...savedSlots.map(c => ({ label: `'${c.name}' 캐릭터 기본 레퍼런스로 저장`, sub: '이 장면 등장 인물', value: { kind: 'char', id: c.id, name: c.name } })),
+                ...others.map(c => ({ label: `'${c.name}' 캐릭터 기본 레퍼런스로 저장`, sub: '등록 인물', value: { kind: 'char', id: c.id, name: c.name } }))
+            ];
+            Kit.menu(btn, [
+                { header: '어디에 기본값으로 저장할까요?' },
+                { label: '기본 스타일의 화풍 레퍼런스로 저장', sub: '모든 장면에 화풍(style)으로 적용', value: { kind: 'style' } },
+                ...(charChoices.length ? [{ sep: true }, ...charChoices] : [])
+            ], ({ value }) => {
+                if (!value) return;
+                if (value.kind === 'style') {
+                    const entry = Refs.entry({ ...r, mode: r.mode || 'style', source: 'style', charId: '' });
+                    Prefs.edit(d => { d.style.refs = [...(d.style.refs || []), entry]; });
+                    s.state.refs[idx] = { ...entry };
+                    draw();
+                    Kit.toast({ title: '기본 화풍 레퍼런스로 저장했어요', kind: 'ok' });
+                } else {
+                    const entry = Refs.entry({ ...r, name: value.name || r.name, mode: r.mode === 'style' ? 'character' : r.mode, source: 'char', charId: value.id });
+                    Prefs.edit(d => {
+                        const target = d.characters.find(x => x.id === value.id);
+                        if (target) target.refs = [...(target.refs || []), entry];
+                    });
+                    s.state.refs[idx] = { ...entry };
+                    draw();
+                    Kit.toast({ title: `'${value.name}' 캐릭터 레퍼런스로 저장했어요`, kind: 'ok' });
+                }
+            });
+        },
         'reload-look': btn => {
             const c = s.state.chars[Number(btn.dataset.i)];
             const saved = Prefs.get().characters.find(x => x.id === c.id);
@@ -940,10 +1232,26 @@ const Studio = (() => {
         }
         const focused = s.win.el.getRootNode().activeElement;
         const editingStyle = focused && s.win.el.contains(focused) && focused.dataset?.bind?.startsWith('style.');
-        if (s.state && !editingStyle && (curStyle.pos !== s.state.style.pos || curStyle.neg !== s.state.style.neg)) {
-            s.state.style = { ...curStyle };
-            s.styleEdited = false;
-            changed = true;
+        if (s.state && !editingStyle) {
+            if (curStyle.pos !== s.state.style.pos || curStyle.neg !== s.state.style.neg) {
+                s.state.style = { pos: curStyle.pos, neg: curStyle.neg };
+                s.styleEdited = false;
+                changed = true;
+            }
+            if (!s.styleEdited) {
+                const refSig = arr => (arr || []).map(r => `${r.imageId}|${r.source}|${r.charId}|${r.mode}|${r.strength}|${r.fidelity}|${r.enabled !== false}`).join(';');
+                let synced = Refs.syncStyle(s.state.refs, curStyle.refs);
+                for (const slot of s.state.chars || []) {
+                    if (slot.source === 'saved' && slot.id) {
+                        const saved = p.characters.find(x => x.id === slot.id);
+                        if (saved) synced = Refs.syncChar(synced, slot.id, saved);
+                    }
+                }
+                if (refSig(synced) !== refSig(s.state.refs)) {
+                    s.state.refs = synced;
+                    changed = true;
+                }
+            }
         }
         if (!changed) { update(); return; }
         paintHeaderRight();

@@ -87,9 +87,13 @@ const Gallery = (() => {
     }
 
     function promptText(sent = {}) {
+        const refText = sent.refs?.length
+            ? `[레퍼런스 · ${sent.refs.length}장]\n${sent.refs.map(r => `${r.name || '레퍼런스'} (${Refs.modeLabel(r.mode)} · 강도 ${r.strength} · 충실도 ${r.fidelity})`).join('\n')}`
+            : '';
         return [
             `[베이스]\n${sent.base || ''}`,
             ...(sent.chars || []).map(c => `[${c.name}]\n${c.prompt}${c.uc ? `\nUC: ${c.uc}` : ''}`),
+            refText,
             sent.negative ? `[네거티브]\n${sent.negative}` : ''
         ].filter(Boolean).join('\n\n');
     }
@@ -114,11 +118,12 @@ const Gallery = (() => {
               <div class="caption">정보</div>
               <div class="card">
                 <div class="cell"><span class="cell-label"><b>${esc(it.title || '제목 없음')}</b><small>${esc(it.roomName)} · ${day(shot.createdAt)} ${clock(shot.createdAt)}</small></span></div>
-                <div class="cell"><span class="cell-label"><small>${esc(fullSpec)}</small></span></div>
+                <div class="cell"><span class="cell-label"><small>${esc(fullSpec)}${shot.sent?.refs?.length ? ` · 레퍼런스 ${shot.sent.refs.length}장` : ''}</small></span></div>
                 <div class="cell"><span class="cell-label"><small class="is-mono">시드 ${esc(shot.seed)}</small></span><button class="button is-ghost is-mini" data-do="copy-seed">${icon.copy}시드 복사</button></div>
               </div>
               <div class="line" style="margin:12px 0 0;flex-wrap:wrap">
                 <button class="button" data-do="save">${icon.save}저장</button>
+                <button class="button" data-do="as-ref" title="이 삽화를 화풍 또는 캐릭터 기본 레퍼런스로 등록">${icon.ref}레퍼런스로 등록</button>
                 <button class="button" data-do="goto"${away}>${icon.chat}채팅에서 보기</button>
                 <button class="button" data-do="studio"${away}>${icon.pen}스튜디오</button>
               </div>
@@ -152,6 +157,33 @@ const Gallery = (() => {
             case 'save': {
                 const blob = it && await Vault.image(it.shot.imageId);
                 if (blob) Engine.downloadShot(blob, it.title, it.shot.seed);
+                break;
+            }
+            case 'as-ref': {
+                if (!it) break;
+                const p = Prefs.get();
+                const charItems = p.characters.map(c => ({ label: `${c.name || '(이름 없음)'} 캐릭터 레퍼런스로 추가`, sub: '캐릭터만 (character)', value: { kind: 'char', char: c } }));
+                Kit.menu(btn, [
+                    { header: '이 삽화를 레퍼런스로 등록' },
+                    { label: '기본 스타일 화풍 레퍼런스로 추가', sub: '화풍만 (style)', value: { kind: 'style' } },
+                    ...(charItems.length ? [{ sep: true }, ...charItems] : [])
+                ], async ({ value }) => {
+                    if (!value) return;
+                    const blob = await Vault.image(it.shot.imageId);
+                    if (!blob) { Kit.toast({ title: '원본 이미지를 찾지 못했어요', kind: 'err' }); return; }
+                    if (value.kind === 'style') {
+                        const entry = await Refs.ingest(blob, { name: it.title || '화풍 레퍼런스', mode: 'style', source: 'style' });
+                        Prefs.edit(d => { d.style.refs = [...(d.style.refs || []), entry]; });
+                        Kit.toast({ title: '기본 스타일 화풍 레퍼런스로 등록했어요', kind: 'ok', body: '설정 → 스타일과 스튜디오에서 조절할 수 있어요.' });
+                    } else if (value.char) {
+                        const entry = await Refs.ingest(blob, { name: value.char.name || '캐릭터', mode: 'character', source: 'char', charId: value.char.id });
+                        Prefs.edit(d => {
+                            const target = d.characters.find(x => x.id === value.char.id);
+                            if (target) target.refs = [...(target.refs || []), entry];
+                        });
+                        Kit.toast({ title: `'${value.char.name}' 레퍼런스로 등록했어요`, kind: 'ok', body: '이 인물이 등장할 때 자동으로 적용돼요.' });
+                    }
+                });
                 break;
             }
             case 'copy':

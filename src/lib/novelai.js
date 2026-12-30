@@ -56,8 +56,56 @@ const Nai = (() => {
 
     const randomSeed = () => Math.floor(Math.random() * 4294967295);
 
-    /** assembled = Compose.build() 결과 */
-    function payload(assembled, gen, seed) {
+    const VALID_REF_MODES = new Set(['character&style', 'character', 'style', 'outfit']);
+
+    /** parameters 객체에 Precise Reference(director_reference_*) 배열을 채운다. */
+    function applyReferences(params, family, refs, { multipart = false } = {}) {
+        if (!Array.isArray(refs) || !refs.length) return 0;
+        if (family !== 'v5' && family !== 'v4.5') return 0;
+        const maxRefs = family === 'v5' ? 8 : 6;
+        const slice = refs.slice(0, maxRefs);
+        if (!slice.length) return 0;
+
+        const imgs = [];
+        const descs = [];
+        const extracted = [];
+        const strengths = [];
+        const secStrengths = [];
+        const cacheKeys = [];
+
+        for (let i = 0; i < slice.length; i += 1) {
+            const r = slice[i] || {};
+            let mode = String(r.mode || 'character&style').trim().toLowerCase();
+            if (!VALID_REF_MODES.has(mode)) mode = 'character&style';
+            if (mode === 'outfit' && family !== 'v5') mode = 'character&style';
+            const stNum = Number(r.strength);
+            const fdNum = Number(r.fidelity);
+            const st = Number.isFinite(stNum) ? Math.min(1, Math.max(0.05, Math.round(stNum * 100) / 100)) : 1;
+            const fd = Number.isFinite(fdNum) ? Math.min(1, Math.max(0, Math.round(fdNum * 100) / 100)) : 1;
+            const sec = Math.round((1 - fd) * 100) / 100;
+
+            imgs.push(multipart ? `director_reference_image_${i}` : String(r.imageBase64 || ''));
+            if (multipart) cacheKeys.push(String(r.cacheKey || ''));
+            descs.push({
+                caption: { base_caption: mode, char_captions: [] },
+                legacy_uc: false
+            });
+            extracted.push(1);
+            strengths.push(st);
+            secStrengths.push(sec);
+        }
+
+        params.director_reference_images = imgs;
+        params.director_reference_descriptions = descs;
+        params.director_reference_information_extracted = extracted;
+        params.director_reference_strength_values = strengths;
+        params.director_reference_secondary_strength_values = secStrengths;
+        if (multipart) params.director_reference_image_cache_secret_keys = cacheKeys;
+        return imgs.length;
+    }
+
+    /** assembled = Compose.build() 결과, refs = hydrate된 레퍼런스 목록(선택) */
+    function payload(assembled, gen, seed, refs = null) {
         const g = { ...GEN_DEFAULTS, ...(gen || {}) };
         const m = Models.get(assembled.model);
         const { w, h } = SIZES[g.size] || SIZES.portrait;
@@ -66,6 +114,7 @@ const Nai = (() => {
         const neg = negative(assembled.baseNeg, m.id, g.ucPreset);
         const uc = ucPick(m.id, g.ucPreset);
         const captions = pick => chars.map(c => ({ char_caption: pick(c), centers: [c.center] }));
+        const refList = Array.isArray(refs) ? refs : (assembled.refs || []);
         const common = {
             width: w, height: h, sampler: g.sampler, steps: Number(g.steps), seed, n_samples: 1, noise_schedule: g.noise,
             dynamic_thresholding: false, controlnet_strength: 1, legacy: false, legacy_v3_extend: false,
@@ -75,7 +124,7 @@ const Nai = (() => {
         if (m.family === 'v5') {
             const quality = V5_QUALITY[g.qualityV5] ?? V5_QUALITY.standard;
             const base = T.join([assembled.base, quality]);
-            return {
+            const body = {
                 input: base, model: m.id, action: 'generate', use_new_shared_trial: true,
                 parameters: {
                     ...common,
@@ -100,10 +149,12 @@ const Nai = (() => {
                     stream: 'msgpack'
                 }
             };
+            applyReferences(body.parameters, 'v5', refList, { multipart: true });
+            return body;
         }
 
         const flags = { use_coords: coords, use_order: true, legacy_uc: false };
-        return {
+        const body = {
             input: assembled.base, model: m.id, action: 'generate',
             parameters: {
                 ...common,
@@ -123,6 +174,8 @@ const Nai = (() => {
                 v4_negative_prompt: { caption: { base_caption: neg, char_captions: captions(c => c.uc || '') }, ...flags }
             }
         };
+        applyReferences(body.parameters, 'v4.5', refList, { multipart: false });
+        return body;
     }
 
     // ── 응답에서 그림 꺼내기 ───────────────────────────────
@@ -263,14 +316,19 @@ const Nai = (() => {
         const p = body.parameters;
         const cap = p.v4_prompt.caption;
         const b = assembled.budget;
+        const refCnt = p.director_reference_images?.length || 0;
+        const refLines = refCnt
+            ? p.director_reference_descriptions.map((d, i) => `[ref ${i}] mode=${d?.caption?.base_caption} · strength=${p.director_reference_strength_values?.[i]} · secondary=${p.director_reference_secondary_strength_values?.[i]}`)
+            : [];
         return [
             `model: ${body.model} (params_version ${p.params_version})`,
             `size: ${p.width}x${p.height} · steps ${p.steps} · scale ${p.scale} · rescale ${p.cfg_rescale} · ${p.sampler}/${p.noise_schedule}`,
-            `uc preset: ${p.ucPresetId ?? p.ucPreset} · coords: ${p.v4_prompt.use_coords} · characters: ${cap.char_captions.length}`,
+            `uc preset: ${p.ucPresetId ?? p.ucPreset} · coords: ${p.v4_prompt.use_coords} · characters: ${cap.char_captions.length} · references: ${refCnt}`,
             `tokens(추정): 긍정 ${b.used}/${b.limit} (base ${b.base}${b.quality ? ` + quality ${b.quality}` : ''} + chars ${b.chars}) · 네거티브 ${b.neg?.used ?? 0}/${b.limit}`,
             '',
             `[base_caption] ${cap.base_caption}`,
             ...cap.char_captions.map((c, i) => `[char ${i}] (${c.centers[0].x},${c.centers[0].y}) ${c.char_caption}`),
+            ...refLines,
             `[negative] ${p.negative_prompt}`
         ].join('\n');
     }
@@ -297,15 +355,21 @@ const Nai = (() => {
         };
     }
 
-    async function draw({ assembled, gen, apiKey, seed, signal }) {
+    async function draw({ assembled, gen, apiKey, seed, signal, refs }) {
         if (!apiKey) throw Object.assign(new Error('NovelAI 키가 없어요. 설정 → 연결에서 넣어 주세요.'), { code: 'NO_KEY', pane: 'api' });
         const useSeed = seed === '' || seed == null || !Number.isFinite(Number(seed)) ? randomSeed() : Number(seed);
-        const body = payload(assembled, gen, useSeed);
-        check(body);
         const v5 = assembled.family === 'v5';
+        const rawRefs = refs ?? assembled.refs ?? [];
+        const hydrated = (rawRefs.length && typeof Refs !== 'undefined') ? await Refs.hydrateForNai(rawRefs, v5) : [];
+        const body = payload(assembled, gen, useSeed, hydrated);
+        check(body);
         let data = body;
         if (v5) {
             data = new FormData();
+            // NovelAI 웹판과 동일하게 레퍼런스 이미지 파트를 먼저 넣고 request JSON을 마지막에 넣는다
+            hydrated.forEach((r, i) => {
+                if (r.pngBlob) data.append(`director_reference_image_${i}`, r.pngBlob, 'blob');
+            });
             data.append('request', new Blob([JSON.stringify(body)], { type: 'application/json' }), 'blob');
         }
         const headers = { Authorization: `Bearer ${apiKey}` };
@@ -316,8 +380,8 @@ const Nai = (() => {
             headers, data, raw: v5, responseType: 'arraybuffer', timeout: 180000, signal,
             onFail: err => { err.diag = summary(body, assembled); }
         });
-        return { blob: image(buffer), seed: useSeed, payload: body };
+        return { blob: image(buffer), seed: useSeed, payload: body, refCount: hydrated.length };
     }
 
-    return { SIZES, GEN_DEFAULTS, UC_NAMES, V5_QUALITY, SAMPLER_LABELS, NOISE_LABELS, samplerLabel, formatGen, ucTable, ucPick, negative, payload, image, subscription, draw, randomSeed };
+    return { SIZES, GEN_DEFAULTS, UC_NAMES, V5_QUALITY, SAMPLER_LABELS, NOISE_LABELS, samplerLabel, formatGen, ucTable, ucPick, negative, applyReferences, payload, image, subscription, draw, randomSeed };
 })();

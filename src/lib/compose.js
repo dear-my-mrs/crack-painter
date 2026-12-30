@@ -242,7 +242,18 @@ const Compose = (() => {
                 text: `${m.label} 네거티브(UC)가 약 ${negUsed}/${m.budget}토큰(프리셋 포함 베이스 ${negFullBaseTokens} + 캐릭터 UC ${negCharTokens})이라 한도를 넘었어요.`
             });
         }
-        return { model: m.id, family: m.family, base, baseNeg, count, chars, budget, notes };
+        const refInfo = typeof Refs !== 'undefined'
+            ? Refs.effective(st, m.id)
+            : { all: [], active: [], sent: [], max: v5 ? 8 : 6, dropped: 0 };
+        if (refInfo.dropped > 0) {
+            notes.push({
+                level: 'warn',
+                critical: true,
+                text: `${m.label}는 레퍼런스가 최대 ${refInfo.max}장이라 뒤쪽 ${refInfo.dropped}장은 빠졌어요.`
+            });
+        }
+        budget.refs = refInfo.sent.length;
+        return { model: m.id, family: m.family, base, baseNeg, count, chars, refs: refInfo.sent, refInfo, budget, notes };
     }
 
     /** 인원수 칸을 비워 두면 들어갈 자동 값 (입력칸 안내 문구용). */

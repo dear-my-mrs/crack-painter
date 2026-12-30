@@ -170,6 +170,16 @@ const Engine = (() => {
         next.paragraph = currentState?.paragraph ?? 0;
         next.scene.count = currentState?.scene?.count || '';
         next.neg = currentState?.neg || '';
+        let keptRefs = typeof Refs !== 'undefined' ? Refs.list(currentState?.refs) : [];
+        if (typeof Refs !== 'undefined') {
+            for (const c of next.chars) {
+                if (c.source === 'saved' && !prevChars.some(p => p.id === c.id)) {
+                    const saved = s.characters.find(x => x.id === c.id);
+                    if (saved?.refs?.length) keptRefs = Refs.syncChar(keptRefs, '', saved);
+                }
+            }
+        }
+        next.refs = keptRefs;
         return Plan.applyCamera(limit(Plan.clean(next), people, focus), camera);
     }
 
@@ -192,7 +202,8 @@ const Engine = (() => {
             sent: {
                 base: assembled.base,
                 negative: Nai.negative(assembled.baseNeg, model, gen.ucPreset),
-                chars: assembled.chars.map(({ name, prompt, uc }) => ({ name, prompt, uc }))
+                chars: assembled.chars.map(({ name, prompt, uc }) => ({ name, prompt, uc })),
+                refs: (assembled.refs || []).map(({ name, mode, strength, fidelity }) => ({ name, mode, strength, fidelity }))
             },
             createdAt: Date.now()
         });
@@ -293,7 +304,13 @@ const Engine = (() => {
         const controller = begin(messageKey);
         Inline.busy(messageKey, true);
         try {
-            const freshState = { ...copy(shown.state), style: Prefs.styleFor() };
+            const curStyle = Prefs.styleFor();
+            const freshState = { ...copy(shown.state), style: { pos: curStyle.pos, neg: curStyle.neg } };
+            if (typeof Refs !== 'undefined') {
+                freshState.refs = Array.isArray(shown.state?.refs)
+                    ? Refs.syncStyle(shown.state.refs, curStyle.refs)
+                    : Refs.collect(curStyle.refs, Prefs.get().characters.filter(c => (freshState.chars || []).some(sc => sc.id === c.id)));
+            }
             const gp = genPrefs();
             const useModel = shown.model && Models.ALL[shown.model] ? shown.model : gp.model;
             await generate({ roomId, messageKey, markdown: Site.byKey(messageKey), state: freshState, model: useModel, gen: { ...gp.gen, ...(shown.gen || {}), seed: '' }, signal: controller.signal });

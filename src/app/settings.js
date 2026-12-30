@@ -257,6 +257,80 @@ const Settings = (() => {
         if (hint) hint.innerHTML = keyHint(field, value);
     }
 
+    // ── 레퍼런스 공통 부품 (스타일 · 캐릭터) ───────────────
+    function refSectionHtml(refs, scope, modelId, emptyLabel) {
+        const list = Array.isArray(refs) ? refs : [];
+        const modes = Refs.modesFor(modelId);
+        const max = Refs.maxFor(modelId);
+        const activeCnt = list.filter(r => r && r.enabled !== false).length;
+        const items = list.length
+            ? `<div class="ref-list">${list.map((r, i) => `
+                <div class="ref-item${r.enabled === false ? ' is-off' : ''}">
+                  <div class="ref-thumb" data-do="ref-zoom" data-img-id="${esc(r.imageId)}" data-thumb="${esc(r.thumb)}" title="클릭해 크게 보기">
+                    ${r.thumb ? `<img src="${esc(r.thumb)}" alt="">` : ''}
+                  </div>
+                  <div class="ref-body">
+                    <div class="ref-top">
+                      <span class="ref-name" title="${esc(r.name)}">${esc(r.name || '레퍼런스')}</span>
+                      ${Kit.toggle(`ref-${scope}-${i}`, r.enabled !== false)}
+                      <button type="button" class="iconbutton is-small" data-do="ref-del" data-scope="${scope}" data-i="${i}" title="삭제">${icon.bin}</button>
+                    </div>
+                    <div class="ref-controls">
+                      <select class="dropdown is-compact" data-ref-mode="${scope}:${i}" title="레퍼런스 적용 범위">${Kit.options(modes, r.mode)}</select>
+                      <label class="ref-slider" title="강도 (Strength 0.05 ~ 1.00)"><span>강도</span>
+                        <input type="range" min="0.05" max="1" step="0.05" data-ref-num="${scope}:${i}:strength" value="${esc(r.strength)}"><b>${Number(r.strength ?? 1).toFixed(2)}</b></label>
+                      <label class="ref-slider" title="충실도 (Fidelity 0.00 ~ 1.00)"><span>충실도</span>
+                        <input type="range" min="0" max="1" step="0.05" data-ref-num="${scope}:${i}:fidelity" value="${esc(r.fidelity)}"><b>${Number(r.fidelity ?? 1).toFixed(2)}</b></label>
+                    </div>
+                  </div>
+                </div>`).join('')}</div>`
+            : `<div class="ref-empty" data-do="ref-pick" data-scope="${scope}">${icon.ref}<span>${esc(emptyLabel)}</span></div>`;
+        return `
+          <div class="caption">
+            <span>${scope === 'style' ? '화풍 레퍼런스' : '캐릭터 레퍼런스'}</span>
+            <span class="layer-hint">${icon.ref}Precise Reference</span>
+            ${list.length ? `<span class="tag${activeCnt ? ' is-blue' : ''}">${activeCnt ? `활성 ${activeCnt}장 · 5 Anlas` : `꺼짐 (${list.length})`}</span>` : `<span class="dim small">최대 ${max}장</span>`}
+            <span class="fill"></span>
+            <button type="button" class="button is-ghost is-mini" data-do="ref-paste" data-scope="${scope}">${icon.paste}클립보드</button>
+            <button type="button" class="button is-mini" data-do="ref-pick" data-scope="${scope}">${icon.add}이미지 추가</button>
+            <input type="file" accept="image/*" multiple data-ref-file="${scope}" class="hide">
+          </div>
+          <div class="card ref-drop" data-ref-drop="${scope}">${items}</div>`;
+    }
+
+    function updateScopedRefs(scope, fn) {
+        if (scope === 'style') {
+            Prefs.edit(d => { d.style.refs = fn(Refs.list(d.style.refs, { mode: 'style', source: 'style' })); });
+        } else if (scope === 'char' && person) {
+            editPerson(c => { c.refs = fn(Refs.list(c.refs, { mode: 'character', source: 'char', charId: c.id, name: c.name || '캐릭터' })); });
+        }
+        flashSaved();
+    }
+
+    async function addRefBlobs(scope, blobs) {
+        const arr = Array.from(blobs || []).filter(Boolean);
+        if (!arr.length) return;
+        const p = Prefs.get();
+        const max = Refs.maxFor(p.model);
+        const curChar = scope === 'char' ? p.characters.find(x => x.id === person) : null;
+        const curLen = scope === 'style' ? (p.style.refs?.length || 0) : (curChar?.refs?.length || 0);
+        if (curLen >= max) {
+            Kit.toast({ title: `레퍼런스는 최대 ${max}장까지 넣을 수 있어요`, kind: 'err' });
+            return;
+        }
+        const entries = [];
+        for (const blob of arr.slice(0, max - curLen)) {
+            const opts = scope === 'style'
+                ? { name: blob.name || '화풍 레퍼런스', mode: 'style', source: 'style' }
+                : { name: blob.name || curChar?.name || '캐릭터', mode: 'character', source: 'char', charId: person };
+            entries.push(await Refs.ingest(blob, opts));
+        }
+        if (!entries.length) return;
+        updateScopedRefs(scope, list => [...list, ...entries]);
+        draw();
+        Kit.toast({ title: `레퍼런스 ${entries.length}장 추가했어요`, kind: 'ok', body: scope === 'style' ? '모든 장면에 화풍 레퍼런스로 함께 보내요.' : '이 인물이 등장할 때 자동으로 함께 보내요.' });
+    }
+
     // ── 스타일 ─────────────────────────────────────────
     function stylePane() {
         const p = Prefs.get();
@@ -268,11 +342,11 @@ const Settings = (() => {
                <div class="card">${row('사용할 스타일', '이 스토리에서만 이 프리셋을 써요. 다른 스토리에는 영향이 없어요.', `<select class="dropdown" data-story-style style="width:auto">${Kit.options(storyChoices, storyPresetId)}</select>`)}</div>`
             : '';
         const presets = p.presets.length
-            ? p.presets.map(x => `<div class="cell"><span class="cell-label"><b>${esc(x.name)} <span class="tag">${Tags.tokens(x.pos)} 토큰</span>${storyPresetId === x.id ? ' <span class="tag is-blue">이 스토리</span>' : ''}</b><small class="is-mono">${esc(x.pos.slice(0, 90) || '(포지티브 없음)')}</small></span>
+            ? p.presets.map(x => `<div class="cell"><span class="cell-label"><b>${esc(x.name)} <span class="tag">${Tags.tokens(x.pos)} 토큰</span>${x.refs?.length ? ` <span class="tag is-blue">레퍼런스 ${x.refs.length}</span>` : ''}${storyPresetId === x.id ? ' <span class="tag is-blue">이 스토리</span>' : ''}</b><small class="is-mono">${esc(x.pos.slice(0, 90) || '(포지티브 없음)')}</small></span>
                 <button class="button" data-do="preset-apply" data-id="${esc(x.id)}">적용</button>
-                <button class="button is-ghost is-mini" data-do="preset-overwrite" data-id="${esc(x.id)}" title="지금 기본 스타일 내용으로 이 프리셋 덮어쓰기">덮어쓰기</button>
+                <button class="button is-ghost is-mini" data-do="preset-overwrite" data-id="${esc(x.id)}" title="지금 기본 스타일 내용과 화풍 레퍼런스로 이 프리셋 덮어쓰기">덮어쓰기</button>
                 <button class="iconbutton is-small" data-do="preset-del" data-id="${esc(x.id)}" title="삭제">${icon.bin}</button></div>`).join('')
-            : '<div class="cell"><span class="cell-label dim">저장된 프리셋이 없어요. 작가 조합을 바꿔 가며 쓸 때 편해요.</span></div>';
+            : '<div class="cell"><span class="cell-label dim">저장된 프리셋이 없어요. 작가 조합이나 화풍 레퍼런스를 바꿔 가며 쓸 때 편해요.</span></div>';
         return `
           ${storyRow}
           <div class="caption"><span>기본 스타일</span><span class="fill"></span>
@@ -284,7 +358,8 @@ const Settings = (() => {
             <div class="cell is-col"><div class="line"><span class="fill">네거티브</span><span class="tag" data-style-neg-tok></span></div><textarea class="textarea is-mono is-short" data-k="style.neg" spellcheck="false" placeholder="lowres, bad anatomy, …">${v(p.style.neg)}</textarea></div>
           </div>
           <div data-style-lint></div>
-          <p class="aside">여기서 바꾸면 열려 있는 스튜디오와 다음 리롤·생성에 바로 적용돼요.</p>
+          ${refSectionHtml(p.style.refs, 'style', p.model, '이미지를 끌어다 놓거나 「+ 이미지 추가」를 눌러 기본 화풍 레퍼런스를 등록하세요')}
+          <p class="aside">여기서 바꾼 스타일 태그와 화풍 레퍼런스는 열려 있는 스튜디오와 다음 바로 생성·리롤에 바로 적용돼요. 레퍼런스가 켜져 있으면 NovelAI가 생성당 5 Anlas를 써요.</p>
           <div class="caption"><span>프리셋</span><span class="fill"></span><button class="button" data-do="preset-new">${icon.add}지금 스타일로 추가</button></div>
           <div class="card">${presets}</div>`;
     }
@@ -354,7 +429,7 @@ const Settings = (() => {
                   <button class="person-open" data-person="${esc(c.id)}">
                     <span class="avatar">${esc((c.name || '?').slice(0, 1))}</span>
                     <span class="who">
-                      <b>${esc(c.name || '(이름 없음)')}${c.aliases?.length ? `<span class="dim small">${esc(c.aliases.join(', '))}</span>` : ''}<span class="tag">${tok} 토큰</span>${badWeight ? '<span class="tag is-danger">:: 문법 오류</span>' : ''}</b>
+                      <b>${esc(c.name || '(이름 없음)')}${c.aliases?.length ? `<span class="dim small">${esc(c.aliases.join(', '))}</span>` : ''}<span class="tag">${tok} 토큰</span>${c.refs?.length ? `<span class="tag is-blue">레퍼런스 ${c.refs.length}</span>` : ''}${badWeight ? '<span class="tag is-danger">:: 문법 오류</span>' : ''}</b>
                       <small class="is-mono">${esc(joined.slice(0, 90) || '외형 없음')}</small>
                     </span>
                   </button>
@@ -385,6 +460,7 @@ const Settings = (() => {
     }
 
     function personPane(c, roomId, inRoom) {
+        const p = Prefs.get();
         return `
           <div class="line" style="margin-bottom:12px">
             <button class="button is-ghost" data-do="person-back">${icon.back}모든 인물</button>
@@ -404,7 +480,8 @@ const Settings = (() => {
             <div class="cell is-col"><div class="line"><span class="fill">기본 의상 · 장면에서 갈아입으면 AI가 바꿔요</span><span class="tag" data-person-outfit-tok></span></div><textarea class="textarea is-mono is-short" data-c="outfit" spellcheck="false" placeholder="white shirt, black skirt">${v(c.outfit)}</textarea></div>
             <div class="cell is-col"><div class="line"><span class="fill">이 인물만의 UC</span><span class="tag" data-person-uc-tok></span></div><input class="input is-mono" data-c="uc" spellcheck="false" value="${v(c.uc)}"></div>
           </div>
-          <p class="aside">입력하는 대로 자동 저장돼요. 오른쪽 위에 '저장됨'이 뜨면 끝난 거예요.</p>
+          ${refSectionHtml(c.refs, 'char', p.model, '이미지를 끌어다 놓거나 「+ 이미지 추가」로 이 인물의 고정 레퍼런스를 넣으세요')}
+          <p class="aside">이 인물이 장면에 등장하면 레퍼런스도 자동으로 따라가고, 스튜디오에서 인물을 끄면 같이 꺼져요. 입력하는 대로 자동 저장돼요.</p>
           <div data-stray>${strayHtml(c)}</div>`;
     }
 
@@ -527,7 +604,7 @@ const Settings = (() => {
             ${row('API 키도 함께 넣기', '켜면 백업 파일에 API 키가 들어가요. 남에게 공유하지 마세요.', Kit.toggle('backup-keys', backupWithKeys))}
           </div>
           <div class="caption">정보</div>
-          <div class="card">${row('크랙 페인터', `버전 ${esc(VERSION)}`, '<a class="button" href="https://github.com/w7k4x9/crack-painter" target="_blank" rel="noopener">GitHub</a>')}</div>`;
+          <div class="card">${row('크랙 페인터', `버전 ${esc(VERSION)}`, '<a class="button" href="https://github.com/dear-my-mrs/crack-painter" target="_blank" rel="noopener">GitHub</a>')}</div>`;
     }
 
     async function fillFolder() {
@@ -724,7 +801,7 @@ const Settings = (() => {
             case 'style-clear':
                 if (!Kit.confirmTap(btn, '정말 비우기')) return;
                 flushPending();
-                Prefs.edit(d => { d.style = { pos: '', neg: '' }; });
+                Prefs.edit(d => { d.style = { pos: '', neg: '', refs: d.style.refs || [] }; });
                 draw();
                 flashSaved();
                 break;
@@ -732,7 +809,7 @@ const Settings = (() => {
                 flushPending();
                 const name_ = await Kit.ask(btn, { title: '새 스타일 프리셋', placeholder: '이름 · 예: 수채화 kawacy' });
                 if (!name_) return;
-                Prefs.edit(d => { d.presets.push({ id: Prefs.newId('ps'), name: name_.trim().slice(0, 40), pos: d.style.pos, neg: d.style.neg }); });
+                Prefs.edit(d => { d.presets.push({ id: Prefs.newId('ps'), name: name_.trim().slice(0, 40), pos: d.style.pos, neg: d.style.neg, refs: [...(d.style.refs || [])] }); });
                 draw();
                 flashSaved();
                 break;
@@ -743,7 +820,7 @@ const Settings = (() => {
                 Prefs.edit(d => {
                     const x = d.presets.find(p => p.id === btn.dataset.id);
                     if (x) {
-                        d.style = { pos: x.pos, neg: x.neg ?? d.style.neg };
+                        d.style = { pos: x.pos, neg: x.neg ?? d.style.neg, refs: [...(x.refs || [])] };
                         if (sid && d.storyStyle?.[sid]) delete d.storyStyle[sid];
                     }
                 });
@@ -754,11 +831,35 @@ const Settings = (() => {
             }
             case 'preset-overwrite':
                 flushPending();
-                Prefs.edit(d => { const x = d.presets.find(p => p.id === btn.dataset.id); if (x) { x.pos = d.style.pos; x.neg = d.style.neg; } });
+                Prefs.edit(d => { const x = d.presets.find(p => p.id === btn.dataset.id); if (x) { x.pos = d.style.pos; x.neg = d.style.neg; x.refs = [...(d.style.refs || [])]; } });
                 draw();
                 flashSaved();
                 Kit.toast({ title: '프리셋을 지금 스타일로 덮어썼어요', kind: 'ok' });
                 break;
+            case 'ref-pick':
+                win?.el.querySelector(`[data-ref-file="${btn.dataset.scope}"]`)?.click();
+                break;
+            case 'ref-paste':
+                try {
+                    const blobs = await Refs.readClipboardImages();
+                    if (!blobs.length) { Kit.toast({ title: '클립보드에 이미지가 없어요', body: '이미지를 복사한 뒤 다시 누르거나 파일을 끌어다 놓아 주세요.' }); break; }
+                    await addRefBlobs(btn.dataset.scope, blobs);
+                } catch (e) {
+                    Kit.toast({ title: '클립보드 이미지를 읽지 못했어요', kind: 'err', body: String(e?.message || e) });
+                }
+                break;
+            case 'ref-del': {
+                const scope = btn.dataset.scope;
+                const idx = Number(btn.dataset.i);
+                updateScopedRefs(scope, list => list.filter((_, j) => j !== idx));
+                draw();
+                break;
+            }
+            case 'ref-zoom': {
+                const url = (btn.dataset.imgId && await Engine.imageUrl(btn.dataset.imgId)) || btn.dataset.thumb;
+                if (url) Kit.lightbox(url);
+                break;
+            }
             case 'preset-del':
                 Prefs.edit(d => {
                     d.presets = d.presets.filter(x => x.id !== btn.dataset.id);
@@ -939,6 +1040,14 @@ const Settings = (() => {
                 const val = 'num' in d ? Number(t.value) : t.value;
                 if (d.k.startsWith('style.')) refreshStyleTokens();
                 scheduleSave(`k:${d.k}`, () => Prefs.edit(p => assign(p, d.k, val)));
+            } else if (d.refNum) {
+                const [scope, idxStr, field] = d.refNum.split(':');
+                const val = Number(t.value);
+                const bEl = t.parentElement?.querySelector('b');
+                if (bEl && Number.isFinite(val)) bEl.textContent = val.toFixed(2);
+                scheduleSave(`ref:${scope}:${idxStr}:${field}`, () => {
+                    updateScopedRefs(scope, list => list.map((r, j) => (j === Number(idxStr) ? { ...r, [field]: val } : r)));
+                }, 160);
             } else if (d.room && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT')) {
                 const val = t.value;
                 if (roomId) scheduleSave(`room:${roomId}:${d.room}`, () => Prefs.edit(p => { p.rooms[roomId] = { ...(p.rooms[roomId] || {}), [d.room]: val }; }));
@@ -975,6 +1084,23 @@ const Settings = (() => {
                 } catch (e) {
                     Kit.toast({ title: 'JSON을 읽지 못했어요', kind: 'err', body: String(e?.message || e) });
                 }
+            } else if (d.refFile) {
+                const files = Array.from(t.files || []).filter(Refs.isImageFile);
+                t.value = '';
+                if (!files.length) return;
+                try {
+                    await addRefBlobs(d.refFile, files);
+                } catch (e) {
+                    Kit.toast({ title: '레퍼런스 이미지를 읽지 못했어요', kind: 'err', body: String(e?.message || e) });
+                }
+            } else if (d.refMode) {
+                const [scope, idxStr] = d.refMode.split(':');
+                updateScopedRefs(scope, list => list.map((r, j) => (j === Number(idxStr) ? { ...r, mode: t.value } : r)));
+            } else if (d.refNum) {
+                const [scope, idxStr, field] = d.refNum.split(':');
+                cancelPending(`ref:${scope}:${idxStr}:${field}`);
+                const val = Number(t.value);
+                updateScopedRefs(scope, list => list.map((r, j) => (j === Number(idxStr) ? { ...r, [field]: val } : r)));
             } else if ('backupFile' in d) {
                 const file = t.files?.[0];
                 t.value = '';
@@ -1022,11 +1148,50 @@ const Settings = (() => {
                 toggled(d.sw, t.checked, roomId);
             }
         });
+        el.addEventListener('dragover', ev => {
+            const drop = ev.target.closest?.('[data-ref-drop]');
+            if (!drop) return;
+            ev.preventDefault();
+            drop.classList.add('is-dragover');
+        });
+        el.addEventListener('dragleave', ev => {
+            const drop = ev.target.closest?.('[data-ref-drop]');
+            if (drop && !drop.contains(ev.relatedTarget)) drop.classList.remove('is-dragover');
+        });
+        el.addEventListener('drop', async ev => {
+            const drop = ev.target.closest?.('[data-ref-drop]');
+            if (!drop) return;
+            ev.preventDefault();
+            drop.classList.remove('is-dragover');
+            const files = Array.from(ev.dataTransfer?.files || []).filter(Refs.isImageFile);
+            if (!files.length) return;
+            try {
+                await addRefBlobs(drop.dataset.refDrop, files);
+            } catch (e) {
+                Kit.toast({ title: '레퍼런스 이미지를 넣지 못했어요', kind: 'err', body: String(e?.message || e) });
+            }
+        });
+        el.addEventListener('paste', async ev => {
+            const scope = pane === 'style' ? 'style' : (pane === 'chars' && person ? 'char' : '');
+            if (!scope) return;
+            const files = Array.from(ev.clipboardData?.files || []).filter(Refs.isImageFile);
+            if (!files.length) return;
+            ev.preventDefault();
+            try {
+                await addRefBlobs(scope, files);
+            } catch (e) {
+                Kit.toast({ title: '붙여넣은 이미지를 읽지 못했어요', kind: 'err', body: String(e?.message || e) });
+            }
+        });
     }
 
     function toggled(name, on, roomId) {
         if (name === 'backup-keys') {
             backupWithKeys = on;
+        } else if (name.startsWith('ref-')) {
+            const [, scope, idxStr] = name.split('-');
+            updateScopedRefs(scope, list => list.map((r, j) => (j === Number(idxStr) ? { ...r, enabled: on } : r)));
+            draw();
         } else if (name.startsWith('folder-')) {
             const key = name.slice(7);
             Prefs.edit(p => { p.folder[key] = on; });

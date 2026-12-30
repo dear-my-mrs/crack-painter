@@ -116,6 +116,7 @@ const Plan = (() => {
         const library = Array.isArray(characters) ? characters : [];
         const all = Array.isArray(allCharacters) ? allCharacters : [];
         const chars = [];
+        const matchedSaved = [];
         const taken = new Set();
         for (const item of Array.isArray(p.characters) ? p.characters : []) {
             const saved = lookup(item, library, all);
@@ -123,6 +124,7 @@ const Plan = (() => {
             if (saved) {
                 if (taken.has(saved.id)) continue;
                 taken.add(saved.id);
+                matchedSaved.push(saved);
                 chars.push(slot({ ...common, id: saved.id, source: 'saved', name: saved.name, aliases: saved.aliases || [], look: dress(saved, item?.outfit, common.action), uc: saved.uc || '' }));
                 continue;
             }
@@ -131,6 +133,7 @@ const Plan = (() => {
             chars.push(slot({ ...common, id: `extra${chars.length}`, source: 'extra', name: String(item?.name || '').trim() || `엑스트라 ${chars.length + 1}`, look }));
         }
         const para = Number.parseInt(p.insertAfterParagraph, 10);
+        const refs = typeof Refs !== 'undefined' ? Refs.collect(style?.refs, matchedSaved) : [];
         return {
             title: String(p.title || p.sceneTitle || '').trim().slice(0, 80),
             moment: String(p.moment || '').trim(),
@@ -138,6 +141,7 @@ const Plan = (() => {
             style: { pos: style?.pos || '', neg: style?.neg || '' },
             scene: { tags: T.join([T.text(p.scene?.composition), T.text(p.scene?.tags)]), caption: T.text(p.scene?.caption), count: '' },
             chars,
+            refs,
             neg: ''
         };
     }

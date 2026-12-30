@@ -1,7 +1,7 @@
 // node --test tests/
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Tags, Compose, Plan, Nai, Chars, loadPrefsAndAnalyst } from './load.mjs';
+import { Tags, Refs, Compose, Plan, Nai, Chars, loadPrefsAndAnalyst } from './load.mjs';
 
 const V5 = 'nai-diffusion-5-full';
 const V45 = 'nai-diffusion-4-5-full';
@@ -488,13 +488,72 @@ test('기본 의상 전달 및 변경(부분 매칭 제거·전면 교체·알�
 test('스토리별 스타일 프리셋 지정 및 기본 스타일 폴백', () => {
     const { Prefs } = loadPrefsAndAnalyst();
     Prefs.edit(d => {
-        d.style = { pos: 'artist:base', neg: 'lowres' };
-        d.presets.push({ id: 'ps_water', name: '수채화', pos: 'artist:kawacy, watercolor', neg: '3d' });
+        d.style = { pos: 'artist:base', neg: 'lowres', refs: [{ imageId: 'img_base', name: '기본화풍', mode: 'style', strength: 0.85, fidelity: 1 }] };
+        d.presets.push({ id: 'ps_water', name: '수채화', pos: 'artist:kawacy, watercolor', neg: '3d', refs: [] });
         d.storyStyle.story_a = 'ps_water';
     });
-    assert.deepEqual(Prefs.styleFor('story_a'), { pos: 'artist:kawacy, watercolor', neg: '3d' });
-    assert.deepEqual(Prefs.styleFor('story_b'), { pos: 'artist:base', neg: 'lowres' });
+    assert.deepEqual(Prefs.styleFor('story_a'), { pos: 'artist:kawacy, watercolor', neg: '3d', refs: [] });
+    assert.equal(Prefs.styleFor('story_b').pos, 'artist:base');
+    assert.equal(Prefs.styleFor('story_b').refs.length, 1);
+    assert.equal(Prefs.styleFor('story_b').refs[0].strength, 0.85);
     // 프리셋 삭제 시 기본 스타일로 안전 폴백
     Prefs.edit(d => { d.presets = []; });
-    assert.deepEqual(Prefs.styleFor('story_a'), { pos: 'artist:base', neg: 'lowres' });
+    assert.equal(Prefs.styleFor('story_a').pos, 'artist:base');
+    assert.equal(Prefs.styleFor('story_a').refs.length, 1);
+});
+
+test('Precise Reference: 스타일·캐릭터 자동 수집, 인물 OFF 연동, V5/V4.5 페이로드 생성', () => {
+    const styleRef = Refs.entry({ imageId: 'img_st', cacheKey: 'abc123', name: '화풍A', mode: 'style', strength: 0.8, fidelity: 0.9, source: 'style' });
+    const gabriel = {
+        id: 'ch_gab', name: '가브리엘', aliases: [], look: '1boy, black hair', outfit: 'jacket', uc: '',
+        refs: [Refs.entry({ imageId: 'img_gab', cacheKey: 'def456', name: '가브리엘', mode: 'character', strength: 1, fidelity: 0.75, source: 'char', charId: 'ch_gab' })]
+    };
+
+    const st = Plan.toState(
+        { title: '드라이브', characters: [{ id: 'ch_gab', name: '가브리엘', tags: 'driving' }], scene: { tags: 'car interior' } },
+        [gabriel],
+        { pos: 'artist:foo', neg: '', refs: [styleRef] }
+    );
+    assert.equal(st.refs.length, 2);
+    assert.equal(st.refs[0].source, 'style');
+    assert.equal(st.refs[1].source, 'char');
+    assert.equal(st.refs[1].charId, 'ch_gab');
+
+    // V5 요청 페이로드: multipart 파트 이름, cacheKey, secondary_strength = 1 - fidelity
+    const builtV5 = Compose.build(st, V5, Nai.GEN_DEFAULTS);
+    assert.equal(builtV5.refs.length, 2);
+    const p5 = Nai.payload(builtV5, Nai.GEN_DEFAULTS, 777);
+    assert.deepEqual(p5.parameters.director_reference_images, ['director_reference_image_0', 'director_reference_image_1']);
+    assert.deepEqual(p5.parameters.director_reference_image_cache_secret_keys, ['abc123', 'def456']);
+    assert.deepEqual(p5.parameters.director_reference_descriptions.map(d => d.caption.base_caption), ['style', 'character']);
+    assert.deepEqual(p5.parameters.director_reference_strength_values, [0.8, 1]);
+    assert.deepEqual(p5.parameters.director_reference_secondary_strength_values, [0.1, 0.25]);
+
+    // V4.5 요청 페이로드: base64 문자열 직접 포함 & outfit 모드는 character&style로 안전 폴백
+    const v45Refs = [
+        { mode: 'outfit', strength: 0.65, fidelity: 1, imageBase64: 'AAAA' },
+        { mode: 'style', strength: 0.5, fidelity: 0.4, imageBase64: 'BBBB' }
+    ];
+    const builtV45 = Compose.build(st, V45, Nai.GEN_DEFAULTS);
+    const p45 = Nai.payload(builtV45, Nai.GEN_DEFAULTS, 888, v45Refs);
+    assert.deepEqual(p45.parameters.director_reference_images, ['AAAA', 'BBBB']);
+    assert.equal(p45.parameters.director_reference_image_cache_secret_keys, undefined);
+    assert.deepEqual(p45.parameters.director_reference_descriptions.map(d => d.caption.base_caption), ['character&style', 'style']);
+    assert.deepEqual(p45.parameters.director_reference_strength_values, [0.65, 0.5]);
+    assert.deepEqual(p45.parameters.director_reference_secondary_strength_values, [0, 0.6]);
+
+    // 스튜디오에서 해당 인물 슬롯을 끄면 그 인물의 캐릭터 레퍼런스도 자동 제외된다
+    st.chars[0].enabled = false;
+    const afterOff = Compose.build(st, V5, Nai.GEN_DEFAULTS);
+    assert.equal(afterOff.refs.length, 1);
+    assert.equal(afterOff.refs[0].mode, 'style');
+    assert.equal(Refs.isMutedByChar(st.refs[1], st), true);
+
+    // 최대 장수(V4.5 = 6장) 초과 시 경고 노트 발생
+    st.chars[0].enabled = true;
+    st.refs = Array.from({ length: 7 }, (_, i) => Refs.entry({ imageId: `img_${i}`, name: `ref${i}`, mode: 'style' }));
+    const overV45 = Compose.build(st, V45, Nai.GEN_DEFAULTS);
+    assert.equal(overV45.refs.length, 6);
+    assert.equal(overV45.refInfo.dropped, 1);
+    assert.ok(overV45.notes.some(n => /최대 6장/.test(n.text)));
 });
